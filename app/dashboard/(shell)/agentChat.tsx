@@ -2,7 +2,17 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import {
+    AssistantRuntimeProvider,
+    MessagePrimitive,
+    ThreadPrimitive,
+    useExternalStoreRuntime,
+    type ThreadMessageLike,
+    type ToolCallMessagePartProps,
+} from "@assistant-ui/react";
+import { MarkdownTextPrimitive } from "@assistant-ui/react-markdown";
+import remarkGfm from "remark-gfm";
 import AsciiSaturn from "@/app/dashboard/asciiSaturn";
 import type { ProviderModels } from "@/app/dashboard/(shell)/workflows/designer/designer";
 import AgentComposer from "./agentComposer";
@@ -19,6 +29,7 @@ import {
     serverStreaming,
     stop,
     subscribe,
+    type ChatMessage,
     type ToolPart,
 } from "./agentChatStore";
 
@@ -90,9 +101,9 @@ function ToolRow({ part, onOpen }: { part: ToolPart; onOpen?: (id: string) => vo
                 aria-label={`${toolLabel(part.name)} — ${STATUS_WORD[part.status]}`}
                 onClick={() => setOpen((o) => !o)}
                 className={
-                    "flex cursor-pointer items-center gap-1.5 border border-foreground/15 " +
-                    "px-2 py-0.5 font-mono text-xs text-gray-400/80 transition-colors " +
-                    "hover:text-foreground"
+                    "flex cursor-pointer items-center gap-1.5 rounded-full bg-foreground/[0.05] " +
+                    "px-2.5 py-1 font-mono text-xs text-gray-400/80 transition-colors " +
+                    "hover:bg-foreground/10 hover:text-foreground"
                 }
             >
                 {part.status === "run" ? (
@@ -114,8 +125,8 @@ function ToolRow({ part, onOpen }: { part: ToolPart; onOpen?: (id: string) => vo
             {open && (
                 <pre
                     className={
-                        "max-h-60 w-full overflow-auto whitespace-pre-wrap break-words border " +
-                        "border-foreground/15 p-2 font-mono text-[10px] leading-relaxed " +
+                        "max-h-60 w-full overflow-auto whitespace-pre-wrap break-words rounded-lg " +
+                        "bg-foreground/[0.04] p-3 font-mono text-[10px] leading-relaxed " +
                         "text-gray-400/80"
                     }
                 >
@@ -139,6 +150,68 @@ function ToolRow({ part, onOpen }: { part: ToolPart; onOpen?: (id: string) => vo
         </div>
     );
 }
+
+// The store's ChatMessage → assistant-ui's message shape. The store stays the
+// only source: assistant-ui renders it (markdown, scroll anchoring) and never
+// owns a copy. A compaction marker rides as a `system` message; a failed turn's
+// error rides in `metadata.custom` so the assistant row can print it.
+function convert(m: ChatMessage, i: number): ThreadMessageLike {
+    const id = String(i);
+    if (m.role === "user") return { id, role: "user", content: m.content };
+    if (m.role === "summary") return { id, role: "system", content: m.content };
+    return {
+        id,
+        role: "assistant",
+        content: m.parts.map((p) =>
+            p.kind === "tool"
+                ? {
+                      type: "tool-call",
+                      toolCallId: p.id,
+                      toolName: p.name,
+                      argsText: p.args,
+                      result: p.result,
+                      isError: p.status === "err",
+                  }
+                : { type: p.kind, text: p.text },
+        ),
+        metadata: { custom: m.error ? { error: m.error } : undefined },
+    };
+}
+
+// assistant-ui's tool-call props → the store's ToolPart that ToolRow reads
+const toToolPart = (p: ToolCallMessagePartProps): ToolPart => ({
+    kind: "tool",
+    id: p.toolCallId,
+    name: p.toolName,
+    args: p.argsText,
+    status: p.isError ? "err" : p.result === undefined ? "run" : "ok",
+    result: typeof p.result === "string" ? p.result : undefined,
+});
+
+// A link in a reply must never navigate: this window IS the app, and there is
+// no opener plugin to hand a URL to the browser. The href stays on hover.
+// ponytail: add tauri-plugin-opener when clickable links are wanted.
+function MdLink({ href, children }: { href?: string; children?: React.ReactNode }) {
+    return (
+        <span title={href} className={"underline decoration-foreground/30 underline-offset-2"}>
+            {children}
+        </span>
+    );
+}
+
+const MarkdownText = () => (
+    <MarkdownTextPrimitive
+        remarkPlugins={[remarkGfm]}
+        components={{ a: MdLink }}
+        className={"md text-[15px] leading-relaxed"}
+    />
+);
+
+const Reasoning = ({ text }: { text: string }) => (
+    <p className={"whitespace-pre-wrap break-words font-mono text-xs leading-relaxed text-gray-400/80"}>
+        {text}
+    </p>
+);
 
 export default function AgentChat({
     models,
@@ -167,13 +240,18 @@ export default function AgentChat({
     const heroAnim = heroVisible ? (heroExiting ? "agent-exit" : "agent-enter") : "";
 
     const router = useRouter();
-    const scrollRef = useRef<HTMLDivElement>(null);
 
-    // stick to the bottom as deltas stream in
-    useEffect(() => {
-        const el = scrollRef.current;
-        if (el) el.scrollTop = el.scrollHeight;
-    }, [messages]);
+    // assistant-ui reads the store, it does not hold the conversation. Sends go
+    // through our own composer (per-session drafts, model, effort), so the
+    // runtime's own send path is never used — `onNew` exists only because the
+    // adapter requires it.
+    const runtime = useExternalStoreRuntime({
+        messages,
+        isRunning: streaming,
+        convertMessage: convert,
+        onNew: async () => {},
+        onCancel: async () => void stop(),
+    });
 
     // a graph the agent saved lands on the canvas — but only when it is the
     // workflow this chat is docked to (the frame carries every save's id)
@@ -209,130 +287,134 @@ export default function AgentChat({
         [router],
     );
 
+    // the part renderers. Memoized on the one thing they close over, so a
+    // streaming delta does not hand MessagePrimitive.Parts a new config each frame.
+    const parts = useMemo(
+        () => ({
+            Text: MarkdownText,
+            Reasoning,
+            tools: {
+                Fallback: (p: ToolCallMessagePartProps) => (
+                    <ToolRow part={toToolPart(p)} onOpen={panel ? undefined : openInDesigner} />
+                ),
+            },
+        }),
+        [panel, openInDesigner],
+    );
+
     return (
-        <div
-            className={
-                panel
-                    ? "flex h-full flex-col px-3"
-                    : // fills whatever its parent leaves it and no more, so <main>
-                      // never scrolls and the message list below is the only
-                      // scroller. The page root owns the exact height —
-                      // 100dvh minus the shell's p-8 (4rem) and its border-t.
-                      "flex min-h-0 flex-1 flex-col"
-            }
-        >
-            <div className={"relative flex-1 overflow-hidden"}>
-                {/* message list — scrolls internally, composer stays pinned */}
-                <div ref={scrollRef} className={"absolute inset-0 overflow-y-auto"}>
-                    <div className={"mx-auto flex w-full max-w-2xl flex-col gap-6 py-6"}>
-                        {messages.map((m, i) =>
-                            m.role === "summary" ? (
-                                /* the turns above this line are still on screen but no
-                                   longer re-sent; the notes that replaced them are what
-                                   the model reads, so they are readable here too */
-                                <details key={i} className={"message-enter group"}>
-                                    <summary
-                                        className={
-                                            "flex cursor-pointer list-none items-center gap-3 " +
-                                            "font-mono text-xs text-gray-400/80 hover:text-foreground"
-                                        }
-                                    >
-                                        <span className={"h-px flex-1 bg-foreground/10"} />
-                                        <span>earlier history compacted</span>
-                                        <span className={"h-px flex-1 bg-foreground/10"} />
-                                    </summary>
-                                    <p
-                                        className={
-                                            "mt-3 whitespace-pre-wrap break-words font-mono text-xs " +
-                                            "leading-relaxed text-gray-400/80"
-                                        }
-                                    >
-                                        {m.content}
-                                    </p>
-                                </details>
-                            ) : m.role === "user" ? (
-                                <div key={i} className={"flex justify-end"}>
-                                    <div
-                                        className={
-                                            "message-enter max-w-[85%] whitespace-pre-wrap break-words " +
-                                            "border border-foreground/15 bg-foreground/[0.04] px-3 py-2 " +
-                                            "font-mono text-sm"
-                                        }
-                                    >
-                                        {m.content}
-                                    </div>
-                                </div>
-                            ) : (
-                                <div key={i} className={"message-enter flex flex-col gap-1.5"}>
-                                    {m.parts.map((p, j) =>
-                                        p.kind === "tool" ? (
-                                            <ToolRow
-                                                key={j}
-                                                part={p}
-                                                onOpen={panel ? undefined : openInDesigner}
-                                            />
-                                        ) : (
-                                            <p
-                                                key={j}
+        <AssistantRuntimeProvider runtime={runtime}>
+            <ThreadPrimitive.Root
+                className={
+                    panel
+                        ? "flex h-full flex-col px-3"
+                        : // fills whatever its parent leaves it and no more, so <main>
+                          // never scrolls and the message list below is the only
+                          // scroller. The page root owns the exact height —
+                          // 100dvh minus the shell's p-8 (4rem) and its border-t.
+                          "flex min-h-0 flex-1 flex-col"
+                }
+            >
+                <div className={"relative flex-1 overflow-hidden"}>
+                    {/* message list — scrolls internally, composer stays pinned.
+                        The Viewport sticks to the bottom while deltas stream and
+                        lets go the moment the user scrolls up. */}
+                    <ThreadPrimitive.Viewport className={"absolute inset-0 overflow-y-auto"}>
+                        <div className={"mx-auto flex w-full max-w-2xl flex-col gap-6 py-6"}>
+                            <ThreadPrimitive.Messages>
+                                {({ message: m }) =>
+                                    m.role === "system" ? (
+                                        /* the turns above this line are still on screen but no
+                                           longer re-sent; the notes that replaced them are what
+                                           the model reads, so they are readable here too */
+                                        <details className={"message-enter group"}>
+                                            <summary
                                                 className={
-                                                    "whitespace-pre-wrap break-words font-mono " +
-                                                    "leading-relaxed " +
-                                                    (p.kind === "reasoning"
-                                                        ? "text-xs text-gray-400/80"
-                                                        : "text-sm text-foreground")
+                                                    "flex cursor-pointer list-none items-center gap-3 " +
+                                                    "font-mono text-xs text-gray-400/80 hover:text-foreground"
                                                 }
                                             >
-                                                {p.text}
+                                                <span className={"h-px flex-1 bg-foreground/10"} />
+                                                <span>earlier history compacted</span>
+                                                <span className={"h-px flex-1 bg-foreground/10"} />
+                                            </summary>
+                                            <p
+                                                className={
+                                                    "mt-3 whitespace-pre-wrap break-words font-mono text-xs " +
+                                                    "leading-relaxed text-gray-400/80"
+                                                }
+                                            >
+                                                {m.content.map((p) => (p.type === "text" ? p.text : "")).join("")}
                                             </p>
-                                        ),
-                                    )}
-                                    {/* thinking… before any token arrives */}
-                                    {m.parts.length === 0 && !m.error && streaming && (
-                                        <p className={"font-mono text-xs text-gray-400"}>
-                                            <span className={"animate-pulse"}>thinking…</span>
-                                        </p>
-                                    )}
-                                    {m.error && (
-                                        <p className={"font-mono text-xs text-red-400/80"}>{m.error}</p>
-                                    )}
-                                </div>
-                            ),
-                        )}
-                    </div>
+                                        </details>
+                                    ) : m.role === "user" ? (
+                                        <div className={"flex justify-end"}>
+                                            <div
+                                                className={
+                                                    "message-enter max-w-[85%] whitespace-pre-wrap break-words " +
+                                                    "rounded-2xl rounded-br-md bg-foreground/[0.07] px-4 py-2.5 " +
+                                                    "text-[15px] leading-relaxed"
+                                                }
+                                            >
+                                                <MessagePrimitive.Parts />
+                                            </div>
+                                        </div>
+                                    ) : (
+                                        <div className={"message-enter flex flex-col gap-2"}>
+                                            <MessagePrimitive.Parts components={parts} />
+                                            {/* thinking… before any token arrives */}
+                                            {m.content.length === 0 &&
+                                                !m.metadata.custom?.error &&
+                                                m.isLast &&
+                                                streaming && (
+                                                    <p className={"font-mono text-xs text-gray-400"}>
+                                                        <span className={"animate-pulse"}>thinking…</span>
+                                                    </p>
+                                                )}
+                                            {typeof m.metadata.custom?.error === "string" && (
+                                                <p className={"font-mono text-xs text-red-400/80"}>
+                                                    {m.metadata.custom.error}
+                                                </p>
+                                            )}
+                                        </div>
+                                    )
+                                }
+                            </ThreadPrimitive.Messages>
+                        </div>
+                    </ThreadPrimitive.Viewport>
+                    {/* hero overlay — centered greeting + planet, dismissed on first send */}
+                    {heroVisible && (
+                        <div
+                            className={
+                                "pointer-events-none absolute inset-0 -mt-4 flex flex-col items-center " +
+                                "justify-center gap-8 md:-mt-8 " +
+                                heroAnim
+                            }
+                        >
+                            <AsciiSaturn scale={2} sizeClass={"text-[min(9px,2vw)]"} />
+                            <h1 className={"font-mono " + (panel ? "text-lg" : "text-2xl md:text-3xl")}>
+                                Say hello to Saturn Agent
+                            </h1>
+                        </div>
+                    )}
                 </div>
 
-                {/* hero overlay — centered greeting + planet, dismissed on first send */}
-                {heroVisible && (
-                    <div
-                        className={
-                            "pointer-events-none absolute inset-0 -mt-4 flex flex-col items-center " +
-                            "justify-center gap-8 md:-mt-8 " +
-                            heroAnim
-                        }
-                    >
-                        <AsciiSaturn scale={2} sizeClass={"text-[min(9px,2vw)]"} />
-                        <h1 className={"font-mono " + (panel ? "text-lg" : "text-2xl md:text-3xl")}>
-                            Say hello to Saturn Agent
-                        </h1>
-                    </div>
+                {models?.length === 0 && (
+                    <p className={"mx-auto w-full max-w-2xl pb-2 font-mono text-xs text-gray-400"}>
+                        <Link href={"/dashboard/settings/"} className={"hover:text-foreground"}>
+                            connect a model provider in settings →
+                        </Link>
+                    </p>
                 )}
-            </div>
 
-            {models?.length === 0 && (
-                <p className={"mx-auto w-full max-w-2xl pb-2 font-mono text-xs text-gray-400"}>
-                    <Link href={"/dashboard/settings/"} className={"hover:text-foreground"}>
-                        connect a model provider in settings →
-                    </Link>
-                </p>
-            )}
-
-            <AgentComposer
-                models={models ?? []}
-                onSend={handleSend}
-                streaming={streaming}
-                onStop={stop}
-                suggest={heroAnim}
-            />
-        </div>
+                <AgentComposer
+                    models={models ?? []}
+                    onSend={handleSend}
+                    streaming={streaming}
+                    onStop={stop}
+                    suggest={heroAnim}
+                />
+            </ThreadPrimitive.Root>
+        </AssistantRuntimeProvider>
     );
 }

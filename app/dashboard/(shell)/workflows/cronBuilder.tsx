@@ -102,7 +102,7 @@ export default function CronBuilder({
                     value={frequency}
                     onChange={(e) => setFrequency(e.target.value as Frequency)}
                     aria-label={"frequency"}
-                    className={"border border-foreground/15 bg-background p-2 font-mono text-sm"}
+                    className={"rounded-lg border border-foreground/15 bg-background px-3 py-2 font-mono text-sm"}
                 >
                     {FREQUENCIES.map((f) => (
                         <option key={f} value={f}>{f}</option>
@@ -114,7 +114,7 @@ export default function CronBuilder({
                         value={every}
                         onChange={(e) => setEvery(Number(e.target.value))}
                         aria-label={"interval"}
-                        className={"border border-foreground/15 bg-background p-2 font-mono text-sm"}
+                        className={"rounded-lg border border-foreground/15 bg-background px-3 py-2 font-mono text-sm"}
                     >
                         {EVERY_OPTIONS.map((n) => (
                             <option key={n} value={n}>
@@ -129,7 +129,7 @@ export default function CronBuilder({
                         value={dayOfWeek}
                         onChange={(e) => setDayOfWeek(Number(e.target.value))}
                         aria-label={"day of week"}
-                        className={"border border-foreground/15 bg-background p-2 font-mono text-sm"}
+                        className={"rounded-lg border border-foreground/15 bg-background px-3 py-2 font-mono text-sm"}
                     >
                         {DAY_NAMES.map((name, day) => (
                             <option key={day} value={day}>{name}</option>
@@ -142,7 +142,7 @@ export default function CronBuilder({
                         value={dayOfMonth}
                         onChange={(e) => setDayOfMonth(Number(e.target.value))}
                         aria-label={"day of month"}
-                        className={"border border-foreground/15 bg-background p-2 font-mono text-sm"}
+                        className={"rounded-lg border border-foreground/15 bg-background px-3 py-2 font-mono text-sm"}
                     >
                         {range(28, 1).map((day) => (
                             <option key={day} value={day}>day {day}</option>
@@ -155,7 +155,7 @@ export default function CronBuilder({
                         value={hour}
                         onChange={(e) => setHour(Number(e.target.value))}
                         aria-label={"hour"}
-                        className={"border border-foreground/15 bg-background p-2 font-mono text-sm"}
+                        className={"rounded-lg border border-foreground/15 bg-background px-3 py-2 font-mono text-sm"}
                     >
                         {range(24).map((h) => (
                             <option key={h} value={h}>{pad2(h)}h</option>
@@ -168,7 +168,7 @@ export default function CronBuilder({
                         value={minute}
                         onChange={(e) => setMinute(Number(e.target.value))}
                         aria-label={"minute"}
-                        className={"border border-foreground/15 bg-background p-2 font-mono text-sm"}
+                        className={"rounded-lg border border-foreground/15 bg-background px-3 py-2 font-mono text-sm"}
                     >
                         {range(60).map((m) => (
                             <option key={m} value={m}>:{pad2(m)}</option>

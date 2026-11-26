@@ -48,7 +48,7 @@ export default function WorkflowCard({
 }) {
     return (
         <div
-            className={`group relative flex min-h-40 flex-col gap-2 border border-foreground/15
+            className={`group relative flex min-h-40 flex-col gap-2 rounded-xl border border-foreground/15
                 p-4 transition-colors duration-200 hover:border-foreground/40`}
         >
             {/* stretched link keeps the whole card clickable without nesting the delete button in an anchor */}

@@ -78,7 +78,7 @@ function MemoryStore() {
                                 value={draft}
                                 onChange={(e) => setDraft(e.target.value)}
                                 placeholder={"search memories"}
-                                className={`min-w-0 flex-1 border border-foreground/15 bg-background p-2
+                                className={`min-w-0 flex-1 rounded-lg border border-foreground/15 bg-background px-3 py-2
                                     font-mono text-sm`}
                             />
                             <button
@@ -117,7 +117,7 @@ function MemoryStore() {
                         {items.map((item) => (
                             <div
                                 key={item.id}
-                                className={"flex items-start gap-3 border border-foreground/15 p-4"}
+                                className={"flex items-start gap-3 rounded-xl border border-foreground/15 p-4"}
                             >
                                 <div className={"flex min-w-0 flex-1 flex-col gap-1"}>
                                     <p className={"font-mono text-sm whitespace-pre-wrap"}>

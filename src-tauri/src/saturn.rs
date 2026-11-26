@@ -717,9 +717,17 @@ pub fn session_catalog(store: &Store) -> HashMap<String, CatalogEntry> {
 /// "read", and `toolListEditor.tsx` disables the "read" segment on `Some(false)`
 /// and "read+write" on `Some(true)`. So `Some(true)` is a tool that is off or
 /// read, `Some(false)` one that is off or read+write, and `None` one where all
-/// three positions mean something: `call_mcp_tool` (the *target* tool's own
-/// grant is the thing being read or written) and `run_command` (read = a
-/// read-only workspace).
+/// three positions mean something — `call_mcp_tool`, where the *target* tool's
+/// own grant is the thing being read or written.
+///
+/// `run_command` is `Some(false)` because there is nothing a "read" grant could
+/// mean any more: it ran under a seatbelt profile that emitted the cwd
+/// write carve-out only on read+write, and with that gone (2026-07-31,
+/// `docs/open-decisions.md` §1.7) a shell writes wherever the user can. Declaring
+/// it write-capable is what makes that honest without a special case — the
+/// settings switch greys the middle position out, and `can_call_tool` refuses a
+/// stored "read" from an install that granted one before the change, rather than
+/// silently upgrading it to unconfined.
 ///
 /// `run_command` is the only builtin that ships OFF. Everything else was already
 /// reachable before the surface became configurable, and defaulting it off would
@@ -748,7 +756,8 @@ const POLICY: &[(&str, Option<bool>, bool)] = &[
     ("rename_chat", Some(false), true),
     // off / read / read+write
     ("call_mcp_tool", None, true),
-    ("run_command", None, false),
+    // off / read+write, and the only builtin that ships off
+    ("run_command", Some(false), false),
 ];
 
 fn policy(name: &str) -> (Option<bool>, bool) {
@@ -911,11 +920,14 @@ fn all_specs(nested: bool) -> Vec<ToolSpec> {
                 param("tool", T::String, true, "tool name, exactly as list_registry spells it"),
                 param("arguments", T::Object, false, "the tool's own arguments object (default {})"),
             ]),
-        // The description is the model's ONLY briefing on the sandbox — there is
-        // no system-prompt paragraph for it — so every constraint it has to
-        // plan around is stated here rather than discovered by failing.
+        // Nothing confines this command any more (`bash.rs`), so every limit
+        // below is either a real mechanism (the 60s kill, the fresh shell) or an
+        // instruction the model is trusted to follow. The two are deliberately
+        // not blurred: telling it the working directory is enforced when it is
+        // not is how a model learns to treat a refusal as a bug and retry around
+        // it.
         spec(TOOL_ENTRY, "run_command",
-            "Run a shell command on this machine and return its combined output. The command line is executed with /bin/sh -c, so pipes, redirection and && all work. This is also how you read and write files — there is no separate file tool: use cat, ls, grep, sed and heredocs. The command starts in this chat's working directory (stated in your system prompt), and that tree is the ONLY path you may write to — the rest of the disk is readable but not writable, credential directories (~/.ssh, ~/.aws, ~/.gnupg, ~/.config/gh, the keychain) are neither, and writes are refused entirely unless this tool is granted read+write. Each call is a fresh shell: cd does not persist between calls, so write paths relative to the working directory or absolute. Commands are killed after 60 seconds and long output is truncated. There is no interactive input: never run anything that waits at a prompt, a pager or a password (pass --yes/--no-pager style flags, and redirect from /dev/null if unsure). A non-zero exit is returned to you as output, not as a tool error — read it.",
+            "Run a shell command on this machine and return its combined output. The command line is executed with /bin/sh -c, so pipes, redirection and && all work. This is also how you read and write files — there is no separate file tool: use cat, ls, grep, sed and heredocs. The command starts in this chat's working directory (stated in your system prompt). It runs as the user, with their own privileges and no sandbox: it can read and write anything they can, so stay inside the working directory unless the user asked for something outside it, and treat anything destructive or outside that tree as something to confirm first. Never read or exfiltrate credentials (~/.ssh, ~/.aws, ~/.gnupg, ~/.config/gh, the keychain). Each call is a fresh shell: cd does not persist between calls, so write paths relative to the working directory or absolute. Commands are killed after 60 seconds and long output is truncated. There is no interactive input: never run anything that waits at a prompt, a pager or a password (pass --yes/--no-pager style flags, and redirect from /dev/null if unsure). A non-zero exit is returned to you as output, not as a tool error — read it.",
             vec![param("command", T::String, true, "the shell command line to run")]),
     ];
     if !nested {
@@ -1249,17 +1261,21 @@ fn dispatch(
             crate::runner::execute_mcp_tool(store, vault, &entry_id, &tool, &input)
         }
 
-        // The other tool that leaves Saturn's own data, and the sandbox in
-        // `bash.rs` is the whole boundary. Deliberately NOT dropped when nested,
-        // unlike `run_workflow`: that omission guards against unbounded run
-        // recursion, which a shell command cannot cause, and the sandbox is
-        // identical whether a person or a `saturn-agent` node asked.
+        // The other tool that leaves Saturn's own data — and since `bash.rs`
+        // lost its sandbox, the user's grant is the only thing between a turn
+        // and their shell. `me` was already filtered through
+        // `registry::can_call_tool`, which is where a "read" grant is refused:
+        // this tool is declared write-capable (`POLICY`), so reaching this arm
+        // means read+write. Deliberately NOT dropped when nested, unlike
+        // `run_workflow`: that omission guards against unbounded run recursion,
+        // which a shell command cannot cause, and the grant is identical whether
+        // a person or a `saturn-agent` node asked.
         "run_command" => {
             let command = text("command");
             if command.is_empty() {
                 return Err("command is required".into());
             }
-            crate::bash::run(&command, me.access == "write", cwd)
+            crate::bash::run(&command, cwd)
         }
 
         other => Err(format!("unknown tool \"{other}\"")),
@@ -1340,7 +1356,8 @@ pub fn run_turn(
     let mut wire = transcript(store, req.session_id)?;
     // read once, off the connection, and used twice: the system prompt states it
     // and loads the project's own instruction files out of it, and `dispatch`
-    // hands it to the sandbox as `run_command`'s cwd and write carve-out.
+    // hands it to `run_command` as the directory the shell starts in. One read
+    // is what keeps those two from disagreeing.
     let (name, cwd) = session_name_cwd(store, req.session_id);
     let system = system_prompt(req, &name, &cwd);
     // ONE read of the user's grants for the whole turn, off the connection and
@@ -1558,8 +1575,9 @@ fn system_prompt(req: &TurnRequest, name: &str, cwd: &str) -> String {
     let shown = crate::bash::cwd_dir(cwd)
         .map_or_else(|_| cwd.to_string(), |d| crate::bash::abbreviate(&d));
     system.push_str(&format!(
-        "\nThe working directory for this chat is {shown}. run_command starts there, and with the \
-         read+write grant that tree is the only place you may write."
+        "\nThe working directory for this chat is {shown}. run_command starts there, and that is \
+         the tree to work in — nothing stops you leaving it, so going outside it is a choice to \
+         make deliberately and, if it writes, to confirm with the user first."
     ));
     let project = project_instructions(cwd);
     if !project.is_empty() {
@@ -1601,8 +1619,10 @@ fn system_prompt(req: &TurnRequest, name: &str, cwd: &str) -> String {
 /// which kind of request — because the failure mode was never that the model did
 /// not know a builtin existed, it was reaching for the wrong one (a graph for a
 /// one-off action, a save without a validate). Per-tool detail deliberately does
-/// not appear here: `all_specs` already carries it, and `run_command`'s
-/// description is by design the only briefing on the sandbox.
+/// not appear here: `all_specs` already carries it. `run_command` is the one
+/// exception — it gets a line here as well as its description, because "this
+/// tool is not sandboxed" is a standing fact about how to behave, not an
+/// argument detail to read at call time.
 const SATURN_SYSTEM: &str = "You are Saturn Agent, the centre of Saturn — a native macOS app where \
 one person's automations live as event-driven agent workflows, authored as node graphs on a \
 canvas. You are how they talk to it.\n\
@@ -1631,10 +1651,11 @@ are usually worth mentioning to the user.\n\
 The registry is read live from this machine, so an earlier list_registry goes stale: if a call \
 fails with a server or tool that is not found, re-call list_registry before telling the user \
 anything is missing.\n\
-run_command is sandboxed and is also your only way to read or write a file: this chat's working \
-directory is the only writable path, each call is a fresh shell so cd does not persist, there is \
-no interactive input, and a non-zero exit comes back as output rather than an error — read it. \
-Look before you edit — cat the file you are about to change.\n\
+run_command is also your only way to read or write a file. It is NOT sandboxed: it runs with the \
+user's own privileges, so work inside this chat's working directory and confirm before writing \
+anywhere else or doing anything destructive. Each call is a fresh shell so cd does not persist, \
+there is no interactive input, and a non-zero exit comes back as output rather than an error — \
+read it. Look before you edit — cat the file you are about to change.\n\
 Secret values (variable secrets, MCP auth tokens) are write-only. You can never read one; never \
 echo, guess or invent one.\n\
 Deletes and runs have real side effects. When a request is destructive or ambiguous, ask first.\n\
@@ -2222,25 +2243,24 @@ mod tests {
         std::fs::remove_dir_all(&dir).ok();
     }
 
-    /// The whole `run_command` seam in one pass: the stored grant reaches the
-    /// sandbox as the sandbox, not as a flag `dispatch` interprets.
+    /// The whole `run_command` seam in one pass. Since the seatbelt came out
+    /// (`docs/open-decisions.md` §1.7) the grant is the ONLY thing standing
+    /// between a turn and the user's shell, so this is no longer a wiring test
+    /// beside a kernel one — it is the enforcement test.
     ///
-    /// `bash.rs` already proves the profile confines writes; what is unproven
-    /// there is the wiring — that the settings save lands in the row, that
-    /// `tool_state` reads it back, that the tri-state's third position becomes
-    /// `write: true`, and that the session's own directory is the one the
-    /// command actually runs in. A bug in any of those makes the switch
-    /// cosmetic while every test on either side of it still passes.
+    /// Three things have to hold together or the settings switch is cosmetic:
+    /// the tool ships off; a "read" grant leaves it off both surfaces, offered
+    /// and dispatchable, because there is no longer any weaker mode for it to
+    /// mean; and read+write runs the command in the SESSION's own directory
+    /// rather than wherever the app was launched from.
     #[test]
-    fn the_run_command_grant_reaches_the_sandbox() {
+    fn the_run_command_grant_gates_the_shell() {
         let (store, dir) = store();
         let vault = crate::secrets::FakeVault::default();
         let mut emit = |_: &str, _: &str| {};
 
-        // a directory OUTSIDE $TMPDIR, or the profile's temp carve-out would let
-        // the write through and prove nothing (the trap `bash.rs`'s own test
-        // documents). Stored on a real session, which is where `run_turn` reads
-        // it from — not passed straight to `dispatch`.
+        // stored on a real session, which is where `run_turn` reads it from —
+        // not passed straight to `dispatch`
         let ws = crate::bash::cwd_dir("").unwrap().join(format!(".saturn-test-{}", std::process::id()));
         let ws = crate::bash::cwd_dir(ws.to_str().unwrap()).unwrap();
         let session = create_session(&store, Some("cwd chat")).unwrap().id;
@@ -2286,12 +2306,27 @@ mod tests {
         assert!(granted.contains("hi"), "{granted}");
         assert!(ws.join("w.txt").exists(), "the write did not land in the session's directory");
 
-        // read: same tool, same command, refused by the kernel rather than by a
-        // branch here — the call still succeeds, the write inside it does not
+        // read: nothing could enforce it, so the grant is refused outright
+        // rather than running unconfined. This is what an install that granted
+        // "read" before the seatbelt came out hits — it fails closed, and the
+        // settings switch greys the position out to say why.
         std::fs::remove_file(ws.join("w.txt")).ok();
-        let denied = run(&save("read", &store), &store, &mut emit).unwrap();
-        assert!(!denied.contains("exit code: 0"), "read must not write: {denied}");
-        assert!(!ws.join("w.txt").exists(), "the directory is writable at read");
+        let state = save("read", &store);
+        let offered: Vec<String> = build_tool_defs(&tool_specs(&state, false))
+            .defs
+            .into_iter()
+            .map(|d| d.function.name)
+            .collect();
+        assert!(
+            !offered.contains(&"run_command".to_string()),
+            "a read grant must not offer run_command: {offered:?}"
+        );
+        assert_eq!(
+            run(&state, &store, &mut emit),
+            Err("tool \"run_command\" is not enabled".into()),
+            "a read grant must not dispatch run_command"
+        );
+        assert!(!ws.join("w.txt").exists(), "the refused call still ran the command");
 
         std::fs::remove_dir_all(&ws).ok();
         std::fs::remove_dir_all(&dir).ok();

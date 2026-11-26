@@ -20,7 +20,7 @@ export default function BuiltinToolsCard({
     const enabledTools = entry.tools.filter((t) => t.enabled).length;
 
     return (
-        <div className={"flex flex-col border border-foreground/15"}>
+        <div className={"flex flex-col overflow-hidden rounded-xl border border-foreground/15"}>
             <div className={"flex items-center gap-3 p-3"}>
                 <span className={"text-2xl"}>{entry.emoji}</span>
                 <div className={"flex min-w-0 flex-col"}>
@@ -63,8 +63,9 @@ export default function BuiltinToolsCard({
                         )}
                     >
                         <p className={"font-mono text-xs text-gray-400"}>
-                            run_command runs bash in the working directory each chat picks below
-                            its composer, and that directory is the only place Saturn may write
+                            run_command runs bash with your own account privileges — there is no
+                            sandbox. The working directory each chat picks below its composer is
+                            where the command starts, not a limit on what it can reach
                         </p>
 
                         <ToolListEditor initial={entry.tools} fixed />

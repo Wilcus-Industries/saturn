@@ -102,6 +102,14 @@ export const CodeBranch = icon(
     "M64 80h32v352H64zM80 240h288v32H80zM352 80h32v192h-32zM28 80a52 52 0 1 1 104 0a52 52 0 1 1-104 0zM28 432a52 52 0 1 1 104 0a52 52 0 1 1-104 0zM316 80a52 52 0 1 1 104 0a52 52 0 1 1-104 0z",
 );
 
+// a window with its left pane shaded — the chat sidebar's collapse toggle.
+// Drawn here like CodeBranch: the outer frame winds clockwise, the hole inside
+// it counter-clockwise (nonzero fill cuts it out), the pane clockwise again.
+export const PanelLeft = icon(
+    "0 0 512 512",
+    "M80 64h352a48 48 0 0 1 48 48v288a48 48 0 0 1-48 48H80a48 48 0 0 1-48-48V112a48 48 0 0 1 48-48zM80 112v288h352V112zM112 144h96v224h-96z",
+);
+
 // arrow into a tray — the settings page's import-a-skill button, which opens the
 // native file panel and pulls the file in
 export const Download = icon(

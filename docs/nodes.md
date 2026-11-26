@@ -326,9 +326,12 @@ the recursion guard: a workflow run cannot start another workflow run.
 `rename_chat` is the binding guard: the node get-or-creates its session by NAME,
 so a turn that renamed its own chat would leave the next run building a fresh
 empty one under the old name. `run_command` is deliberately NOT dropped — a
-shell command cannot recurse, and `bash.rs`'s sandbox is the same boundary
-whether a person or a node asked. Everything else, memory included, is the
-chat's surface exactly, including the user's own off / read / read+write grants
+shell command cannot recurse, and the user's grant applies identically whether a
+person or a node asked. It is worth knowing what that means since the sandbox
+came out (`docs/open-decisions.md` §1.7): a `saturn-agent` node granted
+read+write runs shell commands with the user's own privileges on a cron
+schedule, with nobody watching. Everything else, memory included, is the chat's
+surface exactly, including the user's own off / read / read+write grants
 (`docs/registry.md`, kind `saturn`).
 
 The turn also **streams into the chat window**, on the same

@@ -82,7 +82,7 @@ export default function ToolListEditor({
                                 onChange={(e) => update(i, { name: e.target.value })}
                                 placeholder={"tool name"}
                                 aria-label={`tool ${i + 1} name`}
-                                className={`min-w-0 border border-foreground/15 bg-background p-2
+                                className={`min-w-0 rounded-lg border border-foreground/15 bg-background px-3 py-2
                                     font-mono text-sm`}
                             />
                         )}
@@ -98,7 +98,7 @@ export default function ToolListEditor({
                     <div
                         role={"radiogroup"}
                         aria-label={`tool ${i + 1} access`}
-                        className={"flex shrink-0 border border-foreground/15"}
+                        className={"flex shrink-0 overflow-hidden rounded-lg border border-foreground/15"}
                     >
                         {SEGMENTS.map((segment) => {
                             const active = segment.isActive(tool);
@@ -145,7 +145,7 @@ export default function ToolListEditor({
                     onClick={() =>
                         setTools([...tools, { name: "", access: "read", enabled: true }])
                     }
-                    className={`self-start border border-dashed border-foreground/30 px-2 py-1
+                    className={`self-start rounded-lg border border-dashed border-foreground/30 px-2 py-1
                         font-mono text-xs text-gray-400 transition-colors duration-200
                         hover:border-foreground hover:text-foreground`}
                 >

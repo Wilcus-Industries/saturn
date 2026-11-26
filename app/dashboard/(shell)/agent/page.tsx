@@ -41,8 +41,8 @@ export default function Agent() {
         // ABOVE <main> with nothing beside it; put a rail back and this paints
         // over it.
         //
-        // Height is the viewport less the top bar's h-12 and one border each
-        // from the shell's border-t and the bar's border-b. -my-8 then cancels
+        // Height is the viewport less the top bar's h-12 and the shell's one-pixel
+        // border-t (the bar itself has no border-b). -my-8 then cancels
         // <main>'s p-8, so what this box CONSUMES is exactly <main>'s content
         // height and no scrollbar appears — the chat's message list stays the
         // only scroller on the page. Every term is a class in
@@ -51,7 +51,7 @@ export default function Agent() {
         // is what hangs the box past <main>'s padding box.
         <div
             className={
-                "relative left-1/2 -my-8 flex h-[calc(100dvh-3rem-2px)] w-screen " +
+                "relative left-1/2 -my-8 flex h-[calc(100dvh-3rem-1px)] w-screen " +
                 "-translate-x-1/2"
             }
         >

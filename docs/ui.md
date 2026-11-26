@@ -83,8 +83,8 @@ sidebar can sit against the window's left edge, with
 padding box would otherwise be a horizontal scrollbar.
 
 **The agent page's height is a hand-computed calc** —
-`h-[calc(100dvh-3rem-2px)]`, being the viewport less the bar's `h-12` and one
-border each from the shell's `border-t` and the bar's `border-b`, with `-my-8`
+`h-[calc(100dvh-3rem-1px)]`, being the viewport less the bar's `h-12` and the
+shell's one-pixel `border-t` (the bar has no `border-b`), with `-my-8`
 cancelling `<main>`'s `p-8` so the box *consumes* exactly `<main>`'s content
 height. That is the price of `<main>` never scrolling; the terms live in
 `(shell)/layout.tsx` and `topBar.tsx`, and changing either is what makes it
@@ -136,19 +136,22 @@ width local and never persisted). Both render the same `agentChat.tsx` and drive
 four session commands, but switch chats differently: the page uses
 `agent/sessionSidebar.tsx`, a collapsible column down the window's left edge
 (the open chat carries a pencil and a delete — double-click is the pencil's
-mouse shortcut; collapsed it is a 2.5rem rail of status glyphs alone, remembered
+mouse shortcut; collapsed it is a 3rem rail of status glyphs alone, remembered
 in `localStorage` under `saturnChatRail`), while the
 panel keeps the `agent/sessionPicker.tsx` dropdown (`compact`) — a column does
-not fit a 300px aside.
+not fit a 300px aside. The column carries no rules and no tint — it shares the
+window's background — rows are inset rounded pills, and the collapse toggle is
+the top row (a `PanelLeft` glyph) rather than a ruled-off footer.
 
-**The collapse is one animated width and nothing else.** `w-56` ⇄ `w-10` on
+**The collapse is one animated width and nothing else.** `w-56` ⇄ `w-12` on
 ease-out-quint, with the labels cross-fading against it, over one markup — no
 branch on the open state, because two markups pop where one slides. Every
-leading cell is the *same* `w-10` as the collapsed rail (`GUTTER` in that file),
+leading cell is the *same* `w-10` (`GUTTER` in that file), and the rail is that
+plus the aside's `px-1` either side,
 which is what holds a status glyph at the identical pixel throughout: the cell
 is `shrink-0`, so the aside narrowing around it cannot move it. The curve is
 deliberately not an overshoot one — a back-out on `width` dips the rail below
-`w-10` and clips the glyphs it exists to show. Both hang `agent/runGlyph.tsx` off every chat they list,
+`w-12` and clips the glyphs it exists to show. Both hang `agent/runGlyph.tsx` off every chat they list,
 and it has three states: the braille `Spinner` while that session's turn is in
 flight (`agentChatStore.ts` `getRunning`), a **green ●** for a reply that landed
 while the user was reading a different chat (`getFinished`), and a hollow circle
@@ -188,6 +191,20 @@ for the rest: `ts` `{id,name,args}`, `te` `{id,ok,result}`, `g` `{id,graph}`. It
 is the hosted NDJSON stream's vocabulary unchanged, which is why the client's
 decoder is the same code it was. `saturn-done` is emitted on every path including
 failure — nothing else clears `streaming`.
+
+**The transcript renders through assistant-ui, but the store stays the record.**
+`agentChat.tsx` hands `getMessages()` to `useExternalStoreRuntime` with a
+`convert` from `ChatMessage` to assistant-ui's message shape (a compaction
+marker becomes a `system` message, a failed turn's error rides in
+`metadata.custom`), and renders it with the unstyled primitives —
+`ThreadPrimitive.Viewport` for stick-to-bottom scrolling, `MessagePrimitive.Parts`
+with `MarkdownTextPrimitive` (+ `remark-gfm`) for text and `ToolRow` as the
+tool-call fallback. No shadcn scaffold; the markdown styles are the `.md` rules
+in `globals.css`. The composer is still ours, not `ComposerPrimitive` — the
+per-session drafts, model, effort and cwd pickers live there — so the runtime's
+`onNew` is a required no-op. **A markdown link never navigates:** the window is
+the app and there is no opener plugin, so `a` renders as a span with the href
+on hover.
 
 **The conversations live in module state (`agentChatStore.ts`), not React.** The
 original reason is gone (a component-owned `fetch` used to die with its mount);
@@ -261,8 +278,9 @@ The composer's third chip, the **working directory**, is deliberately not one of
 them. It sits at the right end of the same row as the model and effort chips
 (`ml-auto` is the whole of that alignment, so it lands under the send button),
 and it is stored on the *session* rather than in `localStorage`: it is where
-`run_command` starts and the only tree that tool may write to, so it belongs to
-the conversation that will act in it, not to the browser profile. `saturn_cwd`
+`run_command` starts and the tree the model is told to work in (nothing confines
+it there — `docs/open-decisions.md` §1.7), so it belongs to the conversation that
+will act in it, not to the browser profile. `saturn_cwd`
 reads it back tilde-abbreviated — never blank, so the chip always says where the
 shell will actually land — and the picker is Tauri's `plugin:dialog|open` called
 straight through `call()`, no npm package: `@tauri-apps/plugin-dialog` is a

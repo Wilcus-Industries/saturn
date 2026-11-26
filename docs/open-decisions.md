@@ -343,7 +343,44 @@ so a machine running neither still waits 2s, not 2s per row.
 
 ---
 
-### 1.7 The shell tool's boundary — DECIDED: a seatbelt profile, not a command parser
+### 1.7 The shell tool's boundary — DECIDED 2026-07-27: a seatbelt profile. **REVERSED 2026-07-31: there is no sandbox.**
+
+**The seatbelt is gone.** `bash.rs` hands the command to `/bin/sh -c` directly;
+`profile()`, `quoted()` and `SECRET_DIRS` are deleted, along with the four tests
+that covered them. Three reasons, all of them:
+
+- **Portability.** `sandbox-exec` is macOS-only and there is no `cfg(target_os)`
+  anywhere in this tree, so the seatbelt is a hard blocker on running Saturn
+  anywhere but a Mac.
+- **It blocked real work.** Confinement to the session cwd refuses the writes
+  builds, package installs and toolchains actually make — `~/.cache`,
+  `~/.cargo`, `~/Library`, temp dirs outside `$TMPDIR`.
+- **It was not worth the complexity.** Single-user app, the user's own machine,
+  a model the user chose: ~200 lines and four tests for a boundary that costs
+  more than it buys at that threat model.
+
+**What replaces it is the grant, and it is not a mechanism.** `run_command`
+still ships off, and `POLICY` now declares it `Some(false)` — write-capable — so
+its only "on" position is read+write: `registry::can_call_tool` refuses a "read"
+grant instead of letting one keep looking like confinement, which is also what an
+install that granted "read" before this change hits (fail-closed, no migration).
+`saturn::the_run_command_grant_gates_the_shell` is the test that fails if the
+tool becomes reachable any other way.
+
+**Not reversed: reading the command.** The paragraph below rejecting a deny-list
+still stands, and stands harder — the argument against parsing a shell line was
+never "we have a kernel boundary instead", it was that the parse cannot be won.
+Do not fill the vacuum with an `rm`/`sudo` blocklist.
+
+**The four measured findings below are kept deliberately.** They are what
+somebody building a per-platform confinement layer (landlock, bubblewrap, a
+helper binary with a real entitlement) should read first rather than re-derive:
+paths must be canonicalized, the keychain read deny is load-bearing and not
+redundant with the write deny, the `/dev/*` write allowances are load-bearing,
+and `launchd`/`osascript` do not escape a seatbelt. Everything from here down is
+the 2026-07-27 record, unedited except where it named a deleted test.
+
+---
 
 **Decided 2026-07-27**, with the `run_command` tool. Saturn Agent can now run a
 shell command, and the command text is the least trustworthy input in the app: a
@@ -392,12 +429,13 @@ sandboxed, still running (upgrade: `process_group(0)` plus a negative `kill`,
 which needs `libc`). Reads stay broad, so `saturn.db` itself is readable; it
 holds no secrets, and the agent has tools for its contents anyway.
 
-**The read/write grant is the sandbox, not a flag.** `access = "read"` emits the
-profile without the cwd carve-out, so the identical write is refused by the
-kernel rather than by a branch in `saturn.rs`. `bash::sandbox_confines_writes_to_the_cwd`
-is the test that fails if the profile regresses, and it deliberately puts its
-directory outside `$TMPDIR` — inside, the temp carve-out would let every write
-through and the test would pass while proving nothing.
+**The read/write grant is the sandbox, not a flag.** `access = "read"` emitted
+the profile without the cwd carve-out, so the identical write was refused by the
+kernel rather than by a branch in `saturn.rs`. The test that held this up put its
+directory outside `$TMPDIR` on purpose — inside, the temp carve-out would let
+every write through and the test would pass while proving nothing. *(Both are
+gone with the profile. The grant is now a plain gate: see the reversal at the top
+of this section.)*
 
 ### 1.7a The working directory is per session — DECIDED: 2026-07-28
 
@@ -407,28 +445,21 @@ directory you are working in changes per conversation, and a text field is the
 wrong gesture for something picked that often. It is now `saturn_session.cwd`,
 set from a native folder picker in the composer beside the model and effort
 chips, blank meaning `$HOME`. The per-install setting is **deleted**, not kept as
-a fallback — two places to configure one path is how the chat and the sandbox end
+a fallback — two places to configure one path is how the chat and the shell end
 up disagreeing about where the command ran.
 
-**Moving the default from `~/Saturn` to `$HOME` moved a security boundary, and
-that cost a real fix.** `$HOME` encloses every credential directory the profile
-denies. Seatbelt is last-match-wins, and the denies were emitted *before* the
-`allow file-write*` carve-out — correct while the carve-out was `~/Saturn`,
-silently void the moment the carve-out became `~`. Measured, not reasoned about:
-with the old ordering and a read+write grant, `cat ~/.ssh/*` succeeds from a home
-cwd. The denies now land last, and there are two tests rather than one because
-the failure is invisible from either side alone —
-`sandbox_denies_credentials_even_when_the_cwd_is_home` reads the generated
-profile text, `a_read_write_grant_on_the_home_cwd_still_cannot_touch_credentials`
-runs the real kernel. Both were mutation-tested by restoring the old ordering;
-both fail.
+*(This section originally carried a second finding: moving the default from
+`~/Saturn` to `$HOME` silently voided the profile's credential denies, because
+`$HOME` enclosed them and seatbelt is last-match-wins. It cost a real fix and two
+tests. Both tests went with the profile on 2026-07-31 — §1.7 — but the shape of
+the bug is worth keeping: a default that widens a path can void a rule written
+against a narrower one, and neither side looks wrong on its own.)*
 
 **No `read_file` / `write_file` tools.** `run_command` with `cat`, `sed` and a
 heredoc already is one, and the empirical case for the narrower surface is
-mini-swe-agent, which outscores far more elaborate harnesses on one bash tool.
-Two tool surfaces onto the same filesystem is also two things to keep inside one
-sandbox. If they are ever added, they must take the same `cwd` and the same
-grant, not a second path of their own.
+mini-swe-agent, which outscores far more elaborate harnesses on one bash tool. If
+they are ever added, they must take the same `cwd` and the same grant, not a
+second path of their own.
 
 **`CLAUDE.md` / `AGENTS.md` / `AGENT.md` are read from the cwd root every turn**
 (`saturn::project_instructions`), capped at 16k chars across all three. Root

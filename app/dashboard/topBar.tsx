@@ -40,8 +40,8 @@ export default function TopBar() {
     return (
         <header
             className={
-                "sticky top-0 z-10 flex h-12 shrink-0 items-center gap-4 border-b " +
-                "border-foreground/15 bg-background px-4"
+                "sticky top-0 z-10 flex h-12 shrink-0 items-center gap-4 " +
+                "bg-background px-4"
             }
         >
             {/* the mark alone — the wordmark it used to sit beside is gone, and
@@ -76,12 +76,12 @@ export default function TopBar() {
                             href={to}
                             aria-current={active ? "page" : undefined}
                             className={`flex shrink-0 items-center gap-1.5 rounded-full
-                                border border-foreground/15 px-3 py-1.5 font-mono text-xs
+                                px-3 py-1.5 font-mono text-xs
                                 whitespace-nowrap transition-colors duration-200
                                 ${
                                     active
-                                        ? "border-foreground bg-foreground text-background"
-                                        : "text-gray-400 hover:bg-foreground hover:text-background"
+                                        ? "bg-foreground text-background"
+                                        : "bg-foreground/5 text-gray-400 hover:bg-foreground/10 hover:text-foreground"
                                 }`}
                         >
                             <NavIcon icon={Icon} className={"h-3.5 w-3.5"} />

@@ -51,15 +51,15 @@ export default function ModalShell({
 
             {open && (
                 <div
-                    className={"fixed inset-0 z-50 flex items-center justify-center bg-background/80 p-4"}
+                    className={"fixed inset-0 z-50 flex items-center justify-center bg-background/70 p-4 backdrop-blur-sm"}
                     onClick={() => setOpen(false)}
                 >
                     {/* clicks inside the panel must not reach the backdrop */}
                     <div
                         className={
                             wide
-                                ? `max-h-[85vh] w-full max-w-lg overflow-y-auto border border-foreground/15 bg-background p-6`
-                                : `w-full max-w-md border border-foreground/15 bg-background p-6`
+                                ? `max-h-[85vh] w-full max-w-lg overflow-y-auto rounded-2xl border border-foreground/10 bg-background p-6 shadow-[0_24px_60px_-20px_rgba(0,0,0,0.5)]`
+                                : `w-full max-w-md rounded-2xl border border-foreground/10 bg-background p-6 shadow-[0_24px_60px_-20px_rgba(0,0,0,0.5)]`
                         }
                         onClick={(e) => e.stopPropagation()}
                     >

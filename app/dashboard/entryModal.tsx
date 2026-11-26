@@ -89,7 +89,7 @@ export default function EntryModal({
                     <button
                         type={"button"}
                         onClick={open}
-                        className={`self-start border border-dashed border-foreground/30 px-3 py-1.5
+                        className={`self-start rounded-lg border border-dashed border-foreground/30 px-3 py-1.5
                             font-mono text-sm text-gray-400 transition-colors duration-200
                             hover:border-foreground hover:text-foreground`}
                     >
@@ -120,7 +120,7 @@ export default function EntryModal({
                     value={description}
                     onChange={(e) => setDescription(e.target.value)}
                     placeholder={spec.placeholder}
-                    className={"border border-foreground/15 bg-background p-2 font-mono text-sm"}
+                    className={"rounded-lg border border-foreground/15 bg-background px-3 py-2 font-mono text-sm outline-none transition-colors focus:border-foreground/40"}
                 />
                 {spec.hint && (
                     <span className={"font-mono text-xs text-gray-400"}>{spec.hint}</span>

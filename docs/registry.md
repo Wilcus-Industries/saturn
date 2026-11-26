@@ -42,13 +42,18 @@ per-install setting made every chat share one. Writes go through
 `registry::set_saturn_tools` (a sibling of `set_mcp_tools`) off a fresh read, so
 nothing else in the blob is dropped on the way through.
 
-**`run_command` is the one builtin that ships off**, and the tri-state means
-something specific for it: `read` runs the command with nothing outside the
-process temp dir writable, `read+write` adds the session's cwd tree. The grant is the
-seatbelt profile itself, not a flag — see `docs/open-decisions.md` §1.7 for what
-the sandbox holds, what was measured rather than assumed, and its known ceilings.
-`call_mcp_tool` reads its third position the same way: granted `read`, it refuses
-a target tool the user themselves classified `read+write`.
+**`run_command` is the one builtin that ships off**, and it is the one where the
+tri-state has only two live positions. It is declared write-capable
+(`saturn::POLICY`, `Some(false)`), so the switch greys `read` out and
+`registry::can_call_tool` refuses one — because there is no longer anything a
+read-only shell could mean. It ran under a seatbelt profile until 2026-07-31,
+where `read` emitted the policy without the cwd write carve-out and the kernel
+refused the write; with that gone (`docs/open-decisions.md` §1.7) the command has
+the user's own privileges and the grant is the whole boundary. An install that
+granted `read` before the change finds the tool unavailable until it is re-granted
+— fail-closed, deliberately, rather than silently unconfined. `call_mcp_tool` is
+the remaining genuine tri-state: granted `read`, it refuses a target tool the user
+themselves classified `read+write`.
 
 `rename_chat` is the one builtin that acts on the chat itself: it renames the
 session the turn is running in (never one the model names), so a chat that opens

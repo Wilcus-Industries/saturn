@@ -79,12 +79,12 @@ export default function VariableModal({
 
     return (
         <div
-            className={"fixed inset-0 z-50 flex items-center justify-center bg-background/80 p-4"}
+            className={"fixed inset-0 z-50 flex items-center justify-center bg-background/70 p-4 backdrop-blur-sm"}
             onClick={onClose}
         >
             {/* clicks inside the panel must not reach the backdrop */}
             <div
-                className={"w-full max-w-md border border-foreground/15 bg-background p-6"}
+                className={"w-full max-w-md rounded-2xl border border-foreground/10 bg-background p-6 shadow-[0_24px_60px_-20px_rgba(0,0,0,0.5)]"}
                 onClick={(e) => e.stopPropagation()}
             >
                 <form

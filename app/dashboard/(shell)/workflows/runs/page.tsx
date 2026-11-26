@@ -88,7 +88,7 @@ function WorkflowRuns() {
                 {runs?.map((run) => (
                     <div
                         key={run.id}
-                        className={"flex flex-col gap-2 border border-foreground/15 p-4"}
+                        className={"flex flex-col gap-2 rounded-xl border border-foreground/15 p-4"}
                     >
                         <div className={"flex flex-wrap items-center gap-3 font-mono text-xs"}>
                             <span

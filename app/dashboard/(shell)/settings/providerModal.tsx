@@ -129,8 +129,8 @@ export default function ProviderModal({
                 onClick={(e) => {
                     if (e.target === ref.current) ref.current?.close();
                 }}
-                className={`m-auto w-full max-w-md border border-foreground/15 bg-background
-                    p-0 text-foreground backdrop:bg-background/80`}
+                className={`m-auto w-full max-w-md rounded-2xl border border-foreground/10 bg-background
+                    p-0 text-foreground backdrop:bg-background/70 backdrop:backdrop-blur-sm`}
             >
                 <div className={"flex flex-col gap-4 p-6"}>
                     <h2 className={"font-mono text-xl"}>{provider.name}</h2>

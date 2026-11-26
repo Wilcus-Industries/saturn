@@ -72,7 +72,7 @@ function ImportSkillButton({ onSaved }: { onSaved: () => void }) {
                     }
                     onSaved();
                 }}
-                className={`flex items-center gap-2 self-start border border-dashed
+                className={`flex items-center gap-2 self-start rounded-lg border border-dashed
                     border-foreground/30 px-3 py-1.5 font-mono text-sm text-gray-400
                     transition-colors duration-200 hover:border-foreground hover:text-foreground`}
             >
@@ -136,7 +136,7 @@ export default function Settings() {
                     {/* one tile per model provider; greyed means not connected,
                         and clicking it is how you connect */}
                     <section
-                        className={"flex w-full flex-col gap-4 border border-foreground/15 p-4"}
+                        className={"flex w-full flex-col gap-4 rounded-xl border border-foreground/15 p-4"}
                     >
                         <h2 className={"font-mono text-xl"}>Models</h2>
 
@@ -162,7 +162,7 @@ export default function Settings() {
 
                     {/* user registry: entries become nodes in the workflow designer */}
                     <section
-                        className={"flex w-full flex-col gap-4 border border-foreground/15 p-4"}
+                        className={"flex w-full flex-col gap-4 rounded-xl border border-foreground/15 p-4"}
                     >
                         <h2 className={"font-mono text-xl"}>Tools</h2>
 
@@ -179,7 +179,7 @@ export default function Settings() {
                             return (
                                 <div
                                     key={entry.id}
-                                    className={"flex flex-col border border-foreground/15"}
+                                    className={"flex flex-col overflow-hidden rounded-xl border border-foreground/15"}
                                 >
                                     <div className={"flex items-center gap-3 p-3"}>
                                         <McpLogo
@@ -236,7 +236,7 @@ export default function Settings() {
                     </section>
 
                     <section
-                        className={"flex w-full flex-col gap-4 border border-foreground/15 p-4"}
+                        className={"flex w-full flex-col gap-4 rounded-xl border border-foreground/15 p-4"}
                     >
                         <h2 className={"font-mono text-xl"}>Skills</h2>
 
@@ -247,7 +247,7 @@ export default function Settings() {
                         {skills.map((entry) => (
                             <div
                                 key={entry.id}
-                                className={"flex items-center gap-3 border border-foreground/15 p-3"}
+                                className={"flex items-center gap-3 rounded-xl border border-foreground/15 p-3"}
                             >
                                 <span className={"text-2xl"}>{entry.emoji}</span>
                                 <div className={"flex min-w-0 flex-col"}>
@@ -274,7 +274,7 @@ export default function Settings() {
                     {/* the central GitHub App is gone — one fine-grained read-only
                         PAT in the Keychain now covers every github event node */}
                     <section
-                        className={"flex w-full flex-col gap-4 border border-foreground/15 p-4"}
+                        className={"flex w-full flex-col gap-4 rounded-xl border border-foreground/15 p-4"}
                     >
                         <h2 className={"font-mono text-xl"}>GitHub</h2>
 
@@ -292,7 +292,7 @@ export default function Settings() {
                     </section>
 
                     <section
-                        className={"flex w-full flex-col gap-4 border border-foreground/15 p-4"}
+                        className={"flex w-full flex-col gap-4 rounded-xl border border-foreground/15 p-4"}
                     >
                         <h2 className={"font-mono text-xl"}>Startup</h2>
 

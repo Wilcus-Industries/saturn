@@ -43,7 +43,7 @@ export default function Memory() {
                     return (
                         <div
                             key={entry.id}
-                            className={`flex min-h-40 flex-col gap-2 border border-foreground/15 p-4
+                            className={`flex min-h-40 flex-col gap-2 rounded-xl border border-foreground/15 p-4
                                 transition-colors duration-200 hover:border-foreground/40`}
                         >
                             <div className={"flex items-start gap-3"}>

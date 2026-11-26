@@ -31,7 +31,7 @@ Subsystem detail lives in `docs/` — read the one your task touches, not all of
 - `npm run build` — `next build`, static-exported to `out/` (what Tauri embeds). Not a full app build
 - `npm run lint` — regenerates-and-compares `catalog.json`, then ESLint. **`catalog.json` is generated** from `lib/integrations.ts`; edit a descriptor there and run `node scripts/gen-catalog.mjs` or the check fails
 - `npx tauri build` — the real build: `Saturn.app` + a `.dmg` under `src-tauri/target/release/bundle/`. Unsigned and un-notarized (`docs/open-decisions.md` §3.11)
-- `cd src-tauri && cargo test` — 162 tests, including the 49 golden interpreter fixtures and the 30 validator cases in `fixtures/validation.json`. **The only test suite** — there is none for TypeScript
+- `cd src-tauri && cargo test` — 160 tests, including the 49 golden interpreter fixtures and the 30 validator cases in `fixtures/validation.json`. **The only test suite** — there is none for TypeScript
 - `npx tsc --noEmit` — the frontend's only check beyond ESLint
 
 **No environment variables.** Nothing in `app/`, `lib/` or `src-tauri/` reads
@@ -48,7 +48,8 @@ Tauri 2 (macOS only) + Rust 2021. Next.js 16 App Router under `output: "export"`
 React 19, Tailwind CSS 4 (no config file — theme and keyframes live in
 `app/globals.css`), TypeScript. Fonts are Geist + Geist Mono, downloaded at build
 time by `next/font` and emitted into the export, which is what lets them load
-under a `default-src 'self'` CSP.
+under a `default-src 'self'` CSP. The Saturn Agent transcript renders through
+assistant-ui's unstyled primitives over `agentChatStore.ts` (`docs/ui.md`).
 
 Rust side: `rusqlite` (bundled SQLite, FTS5 compiled in — which is what memory
 search runs on), `keyring` (apple-native) for secrets, `reqwest` (rustls, blocking **and** async),
@@ -95,9 +96,9 @@ row of `kind = "saturn"`, so every builtin gets the settings tri-state
 (`docs/registry.md`). There is deliberately no `read_file` / `write_file`:
 `run_command` with `cat`, `sed` and a heredoc already is one, and a shell is the
 tool surface that measures best in practice (mini-swe-agent). Each chat picks a
-**working directory** from its composer — where the shell starts, the only tree
-it may write, and the directory whose `CLAUDE.md` / `AGENTS.md` are loaded into
-the system prompt every turn.
+**working directory** from its composer — where the shell starts, the tree the
+model is told to work in, and the directory whose `CLAUDE.md` / `AGENTS.md` are
+loaded into the system prompt every turn.
 
 **The frontend is a client.** Every page is `"use client"`, fetches through
 `call()` in `lib/ipc.tsx` (Tauri IPC), and refetches on the app-wide
@@ -122,15 +123,14 @@ or in the named module's header comment.
 - **Nothing outlives its owner.** Every registry delete calls `secrets::delete_entry_secrets`. An orphaned Keychain item is a real leak — the row that gave it meaning is gone.
 - **Graphs and logs only ever carry the `{{var:<uuid>}}` sentinel.** Plaintext substitution happens at exactly two points of consumption: `integrations::execute` and `events::get_event_subscriptions`.
 - **A bot token may only ever appear as `events::fp(token)`.** `EventSubscription` fingerprints it in `Debug` and is deliberately not `Serialize`; `telegram.rs` never formats a `reqwest::Error` (the token rides in the URL path); `gateway.rs`'s connection state holds no token at all.
-- **The shell tool must never become the read path the rest of this list forbids.** `run_command` runs a model-written line on the user's own machine, so `bash.rs`'s seatbelt is what keeps write-only *write-only*: without its `(deny file-read* ~/Library/Keychains)`, `security find-generic-password -s com.wilcus.saturn` enumerates Saturn's own items from inside the sandbox and every rule above is moot. That deny is not redundant with the write deny — measured, `docs/open-decisions.md` §1.7.
-- **The credential denies must be emitted *after* the cwd carve-out.** Seatbelt is last-match-wins and the default working directory is `$HOME`, which encloses `~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.config/gh` and the keychain — so a deny written before the enclosing `allow file-write*` is an absent rule, and a read+write grant hands the model every credential on the machine. `bash::sandbox_denies_credentials_even_when_the_cwd_is_home` (profile text) and `bash::a_read_write_grant_on_the_home_cwd_still_cannot_touch_credentials` (the real kernel) both fail if the two lines drift back up.
+- **The shell tool is outside every rule above, and nothing brings it back in.** `run_command` runs a model-written line with the user's own privileges, so `security find-generic-password -s com.wilcus.saturn` from inside it enumerates Saturn's own Keychain items and every rule above is moot for that turn. The seatbelt that used to deny this is gone (`docs/open-decisions.md` §1.7); what replaces it is the grant, not a mechanism. Treat "the tool is off" as the boundary — a change that widens who can turn it on widens this.
 
 **The shell** (`docs/open-decisions.md` §1.7)
 
-- **The boundary is the kernel's, not a parser's.** Nothing reads the command to decide whether it is safe — `$(...)`, `eval` and a base64 pipe make that unwinnable. `sandbox-exec` applies the policy to the whole process tree, and the command is always an argv element to `/bin/sh -c`, never interpolated into the profile.
-- **Every path in a seatbelt profile must be `canonicalize`d.** Seatbelt matches resolved paths; `$TMPDIR` is a symlink into `/private/var/folders/…`, so a rule written against the `/var/…` spelling matches nothing and the policy is silently absent at runtime.
-- **The read/write grant IS the sandbox.** `access = "read"` emits the profile without the cwd carve-out, so the kernel refuses the write — not a branch in `saturn.rs`. `bash::sandbox_confines_writes_to_the_cwd` and `saturn::the_run_command_grant_reaches_the_sandbox` are what fail if either half regresses.
-- **The working directory belongs to the chat session, not the install.** `saturn_session.cwd` is where `run_command` starts and — with read+write — the only tree it may write; blank means `$HOME`. It is read once per turn in `run_turn` and threaded to both `system_prompt` and `dispatch`, so what the model is *told* its directory is and what the kernel actually enforces cannot disagree. There is no global workspace setting; putting one back reintroduces the disagreement.
+- **There is no sandbox, and the grant is the whole boundary.** `run_command` runs as the user and can read and write anything they can. So it ships OFF, and `saturn::POLICY` declares it `Some(false)` — write-capable — which makes `registry::can_call_tool` refuse a "read" grant outright rather than let one look like confinement. `saturn::the_run_command_grant_gates_the_shell` is what fails if the tool becomes reachable at any position but read+write.
+- **Nothing reads the command, and losing the kernel is not a reason to start.** `$(...)`, `eval` and a base64 pipe make a deny-list of `rm`/`sudo` unwinnable — it was rejected when there *was* a sandbox and it is no better now. The command is always an argv element to `/bin/sh -c`, never interpolated into anything.
+- **The working directory belongs to the chat session, not the install.** `saturn_session.cwd` is where `run_command` starts and the tree the model is told to work in; blank means `$HOME`. It is read once per turn in `run_turn` and threaded to both `system_prompt` and `dispatch`, so what the model is told its directory is and where the shell actually starts cannot disagree. There is no global workspace setting; putting one back reintroduces the disagreement.
+- **Anything that claims confinement to the model or the user is a bug.** Three places describe this tool — its spec description, `system_prompt`'s cwd line, and `SATURN_SYSTEM` — plus `builtinToolsCard.tsx` in settings. They must ask the model to stay in the working directory, never state that it is held there. A model told a limit is enforced treats a refusal as a bug and retries around it.
 
 **Model calls**
 

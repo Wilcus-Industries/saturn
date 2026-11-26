@@ -2,7 +2,7 @@
 
 import { useState, useSyncExternalStore } from "react";
 import ConfirmButton from "@/app/dashboard/confirmButton";
-import { ChevronDown, Pencil } from "@/app/dashboard/icons";
+import { PanelLeft, Pencil } from "@/app/dashboard/icons";
 import { call } from "@/lib/ipc";
 import { getRunning, subscribe } from "../agentChatStore";
 import RunGlyph from "./runGlyph";
@@ -17,14 +17,15 @@ const KEY = "saturnChatRail";
 
 // The collapsed width, and every leading cell's width, are ONE number. That is
 // what makes the collapse a pure reveal: the glyph column is `w-10` open and
-// closed, the rail is `w-10` wide, so nothing about a status dot moves while the
-// width animates — only the labels to its right come and go. Change this and
-// change it in all four places at once, or the dots start sliding.
+// closed, the rail is `w-12` — that `w-10` plus the aside's `px-1` on each side —
+// so nothing about a status dot moves while the width animates, only the labels
+// to its right come and go. Change GUTTER, the rail width or the aside's padding
+// together, or the dots start sliding.
 const GUTTER = "flex w-10 shrink-0 items-center justify-center";
 
 // ease-out-quint, the same curve `agent-enter` uses in globals.css: leaves fast,
 // lands soft. Deliberately NOT an overshoot curve — a back-out on `width` would
-// dip the rail below `w-10` on the way in and clip the glyphs it exists to show.
+// dip the rail below `w-12` on the way in and clip the glyphs it exists to show.
 const SLIDE =
     "transition-[width] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none";
 // labels cross-fade against that slide: out immediately on collapse, in a beat
@@ -41,6 +42,10 @@ const FADE = "transition-opacity duration-200 motion-reduce:transition-none";
 // green dot exists to be noticed without opening anything, so it has to survive
 // the collapse, and a rail is also its own re-open affordance where a fully
 // hidden sidebar would need a separate floating button.
+//
+// No rules and no tint: the column shares the window's background, rows are
+// inset rounded pills, and the collapse toggle sits at the
+// top (where Claude and ChatGPT put theirs) instead of in a ruled-off footer.
 //
 // One markup for both states, never a branch on `open`: the labels fade and the
 // width animates, but the rows, their buttons and their glyphs are the same
@@ -104,12 +109,28 @@ export default function SessionSidebar({
             className={
                 // overflow-hidden is what the animation needs: mid-slide the
                 // labels are wider than the column they sit in
-                "flex h-full shrink-0 flex-col overflow-hidden border-r " +
-                "border-foreground/15 font-mono text-xs " +
+                "flex h-full shrink-0 flex-col gap-0.5 overflow-hidden " +
+                "bg-background px-1 py-2 font-mono text-xs " +
                 SLIDE +
-                (open ? " w-56" : " w-10")
+                (open ? " w-56" : " w-12")
             }
         >
+            <button
+                type={"button"}
+                aria-expanded={open}
+                aria-label={open ? "collapse chats" : "expand chats"}
+                title={open ? "collapse chats" : "expand chats"}
+                onClick={toggle}
+                className={
+                    "flex shrink-0 cursor-pointer items-center rounded-lg py-2 text-gray-400 " +
+                    "transition-colors hover:bg-foreground/5 hover:text-foreground"
+                }
+            >
+                <span className={GUTTER}>
+                    <PanelLeft className={"h-3.5 w-3.5"} />
+                </span>
+            </button>
+
             <button
                 type={"button"}
                 aria-label={"new chat"}
@@ -121,8 +142,8 @@ export default function SessionSidebar({
                     )
                 }
                 className={
-                    "flex shrink-0 cursor-pointer items-center border-b border-foreground/15 " +
-                    "py-2 text-gray-400 transition-colors hover:text-foreground"
+                    "flex shrink-0 cursor-pointer items-center rounded-lg py-2 text-gray-400 " +
+                    "transition-colors hover:bg-foreground/5 hover:text-foreground"
                 }
             >
                 <span aria-hidden className={GUTTER}>
@@ -131,7 +152,7 @@ export default function SessionSidebar({
                 <span className={`min-w-0 flex-1 truncate text-left ${label}`}>new chat</span>
             </button>
 
-            <div className={"min-h-0 flex-1 overflow-y-auto"}>
+            <div className={"mt-2 flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto"}>
                 {sessions.map((s) => {
                     const active = s.id === current;
                     const busy = running.split(" ").includes(s.id);
@@ -139,7 +160,8 @@ export default function SessionSidebar({
                         <div
                             key={s.id}
                             className={
-                                "flex items-center " + (active ? "bg-foreground/10" : "")
+                                "flex shrink-0 items-center rounded-lg transition-colors " +
+                                (active ? "bg-foreground/10" : "hover:bg-foreground/5")
                             }
                         >
                             {editing === s.id ? (
@@ -267,30 +289,6 @@ export default function SessionSidebar({
                     {err}
                 </p>
             )}
-
-            <button
-                type={"button"}
-                aria-expanded={open}
-                aria-label={open ? "collapse chats" : "expand chats"}
-                onClick={toggle}
-                className={
-                    "flex shrink-0 cursor-pointer items-center border-t border-foreground/15 " +
-                    "py-2 text-gray-400 transition-colors hover:text-foreground"
-                }
-            >
-                {/* in the gutter like everything else, so the chevron rotates in
-                    place instead of sliding across with the width */}
-                <span className={GUTTER}>
-                    <ChevronDown
-                        aria-hidden
-                        className={
-                            "h-3 w-3 transition-transform duration-300 " +
-                            "ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none " +
-                            (open ? "rotate-90" : "-rotate-90")
-                        }
-                    />
-                </span>
-            </button>
         </aside>
     );
 }

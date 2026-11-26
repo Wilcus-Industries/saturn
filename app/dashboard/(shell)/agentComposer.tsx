@@ -95,8 +95,9 @@ export default function AgentComposer({
     const pickersRef = useRef<HTMLDivElement>(null);
 
     // the working directory is per SESSION, not a localStorage pref like the two
-    // above: it is where run_command starts and the only tree it may write to,
-    // so it belongs to the conversation that will act in it. Read from the store
+    // above: it is where run_command starts and the tree the model is told to
+    // work in, so it belongs to the conversation that will act in it. Read from
+    // the store
     // rather than taken as a prop — agentChat.tsx does not carry the id, and
     // both of its mount points already share this module state.
     const sessionId = useSyncExternalStore(subscribe, getSessionId, () => "");
@@ -276,7 +277,7 @@ export default function AgentComposer({
             {/* starter prompts — an empty chat only. Clicking one fills the box
                 and focuses it; the send is still the user's. */}
             {suggest && (
-                <div className={"flex flex-col border border-foreground/15 " + suggest}>
+                <div className={"flex flex-col gap-1.5 " + suggest}>
                     {SUGGESTIONS.map((s) => (
                         <button
                             key={s}
@@ -287,9 +288,9 @@ export default function AgentComposer({
                                 textareaRef.current?.focus();
                             }}
                             className={
-                                "group flex cursor-pointer items-center gap-2 border-b " +
-                                "border-foreground/15 px-3 py-2 text-left font-mono text-xs " +
-                                "text-gray-400 transition-colors duration-200 last:border-b-0 " +
+                                "group flex cursor-pointer items-center gap-2 rounded-xl border " +
+                                "border-foreground/10 px-3 py-2.5 text-left text-[13px] " +
+                                "text-gray-400 transition-colors duration-200 " +
                                 "hover:bg-foreground/5 hover:text-foreground"
                             }
                         >
@@ -308,10 +309,14 @@ export default function AgentComposer({
                 </div>
             )}
 
+            {/* one rounded box: the text on top, the pickers and send along its
+                bottom edge. Not overflow-hidden — the pickers' popovers open
+                upward out of it. */}
             <div
                 className={
-                    "flex items-end gap-2 border border-foreground/15 bg-background p-2 " +
-                    "transition-[border-color,box-shadow] focus-within:border-foreground/40 " +
+                    "flex flex-col gap-1 rounded-2xl border border-foreground/10 " +
+                    "bg-foreground/[0.03] p-2 transition-[border-color,box-shadow] " +
+                    "focus-within:border-foreground/25 " +
                     "focus-within:shadow-[0_8px_30px_-12px_rgba(0,0,0,0.35)]"
                 }
             >
@@ -322,8 +327,8 @@ export default function AgentComposer({
                     placeholder={"Message Saturn Agent…"}
                     aria-label={"Message Saturn Agent"}
                     className={
-                        "max-h-40 w-full resize-none overflow-y-auto bg-transparent p-1 " +
-                        "font-mono text-sm outline-none placeholder:text-gray-400"
+                        "max-h-40 w-full resize-none overflow-y-auto bg-transparent px-2 py-1.5 " +
+                        "text-[15px] outline-none placeholder:text-gray-400"
                     }
                     onChange={(e) => write(e.target.value)}
                     onKeyDown={(e) => {
@@ -333,265 +338,266 @@ export default function AgentComposer({
                         }
                     }}
                 />
-                {streaming ? (
+
+                <div ref={pickersRef} className={"relative flex items-center gap-1"}>
                     <button
                         type={"button"}
-                        onClick={onStop}
-                        aria-label={"Stop generating"}
+                        aria-haspopup={"listbox"}
+                        aria-expanded={open}
+                        title={model}
+                        onClick={() => {
+                            setOpen((o) => !o);
+                            setEffortOpen(false);
+                        }}
                         className={
-                            "shrink-0 border border-foreground/15 p-2 text-sm transition-colors " +
-                            "hover:bg-foreground hover:text-background"
+                            "flex cursor-pointer items-center gap-1.5 rounded-lg px-2 py-1 font-mono " +
+                            "text-xs text-gray-400 transition-colors hover:bg-foreground/5 hover:text-foreground " +
+                            (open ? "text-foreground" : "")
                         }
                     >
-                        <Stop />
+                        <span>{shortName(selected?.name ?? model)}</span>
+                        <span className={"shrink-0 overflow-hidden rounded-full"}>
+                            <ModelLogo slug={model} name={selected?.name ?? model} size={16} />
+                        </span>
+                        <ChevronDown
+                            aria-hidden
+                            className={`h-2.5 w-2.5 transition-transform ${open ? "rotate-180" : ""}`}
+                        />
                     </button>
-                ) : (
-                    <button
-                        type={"submit"}
-                        disabled={empty}
-                        aria-label={"Send message"}
-                        className={
-                            "shrink-0 border border-foreground/15 p-2 text-sm transition-opacity " +
-                            "hover:bg-foreground hover:text-background disabled:opacity-40 " +
-                            "disabled:hover:bg-transparent disabled:hover:text-current"
-                        }
-                    >
-                        <ArrowUp />
-                    </button>
-                )}
-            </div>
 
-            <div ref={pickersRef} className={"relative flex items-center"}>
-                <button
-                    type={"button"}
-                    aria-haspopup={"listbox"}
-                    aria-expanded={open}
-                    title={model}
-                    onClick={() => {
-                        setOpen((o) => !o);
-                        setEffortOpen(false);
-                    }}
-                    className={
-                        "flex cursor-pointer items-center gap-1.5 py-1 px-1 font-mono " +
-                        "text-xs text-gray-400 transition-colors hover:text-foreground " +
-                        (open ? "text-foreground" : "")
-                    }
-                >
-                    <span>{shortName(selected?.name ?? model)}</span>
-                    <span className={"shrink-0 overflow-hidden rounded-full"}>
-                        <ModelLogo slug={model} name={selected?.name ?? model} size={16} />
-                    </span>
-                    <ChevronDown
-                        aria-hidden
-                        className={`h-2.5 w-2.5 transition-transform ${open ? "rotate-180" : ""}`}
-                    />
-                </button>
-
-                {open && (
-                    <>
-                        <div
-                            role={"listbox"}
-                            aria-label={"Model"}
-                            className={
-                                "absolute bottom-full left-0 z-20 mb-2 flex max-h-72 w-72 " +
-                                "flex-col border border-foreground/15 bg-background " +
-                                "shadow-[0_12px_40px_-12px_rgba(0,0,0,0.45)]"
-                            }
-                        >
-                            <input
-                                autoFocus
-                                value={q}
-                                placeholder={"search models…"}
-                                aria-label={"Search models"}
+                    {open && (
+                        <>
+                            <div
+                                role={"listbox"}
+                                aria-label={"Model"}
                                 className={
-                                    "border-b border-foreground/15 bg-transparent p-2 font-mono " +
-                                    "text-xs outline-none placeholder:text-gray-400"
+                                    "absolute bottom-full left-0 z-20 mb-2 flex max-h-72 w-72 " +
+                                    "flex-col overflow-hidden rounded-xl border border-foreground/10 " +
+                                    "bg-background " +
+                                    "shadow-[0_12px_40px_-12px_rgba(0,0,0,0.45)]"
                                 }
-                                onChange={(e) => setQ(e.target.value)}
-                                onKeyDown={(e) => {
-                                    if (e.key === "Escape") setOpen(false);
-                                }}
-                            />
-                            <div className={"overflow-y-auto"}>
-                                {/* one role="group" per provider: a listbox may
-                                    own groups, and the heading itself stays out
-                                    of the option flow (aria-hidden — the group's
-                                    aria-label is what a reader announces) */}
-                                {listed.groups.map((g) => (
-                                    <div key={g.label} role={"group"} aria-label={g.label}>
-                                        <h2
-                                            aria-hidden
-                                            className={
-                                                "px-2 pb-1 pt-2 font-mono text-[10px] uppercase " +
-                                                "tracking-wider text-gray-400"
-                                            }
-                                        >
-                                            {g.label}
-                                        </h2>
-                                        {g.rows.map((m) => (
-                                            <button
-                                                key={m.id}
-                                                type={"button"}
-                                                role={"option"}
-                                                aria-selected={m.id === model}
-                                                title={m.id}
-                                                onClick={() => pick(m.id)}
+                            >
+                                <input
+                                    autoFocus
+                                    value={q}
+                                    placeholder={"search models…"}
+                                    aria-label={"Search models"}
+                                    className={
+                                        "border-b border-foreground/10 bg-transparent px-3 py-2.5 font-mono " +
+                                        "text-xs outline-none placeholder:text-gray-400"
+                                    }
+                                    onChange={(e) => setQ(e.target.value)}
+                                    onKeyDown={(e) => {
+                                        if (e.key === "Escape") setOpen(false);
+                                    }}
+                                />
+                                <div className={"overflow-y-auto p-1"}>
+                                    {/* one role="group" per provider: a listbox may
+                                        own groups, and the heading itself stays out
+                                        of the option flow (aria-hidden — the group's
+                                        aria-label is what a reader announces) */}
+                                    {listed.groups.map((g) => (
+                                        <div key={g.label} role={"group"} aria-label={g.label}>
+                                            <h2
+                                                aria-hidden
                                                 className={
-                                                    "flex w-full cursor-pointer items-center gap-2 p-2 " +
-                                                    "text-left font-mono text-xs transition-colors " +
-                                                    "hover:bg-foreground hover:text-background " +
-                                                    (m.id === model ? "bg-foreground/10" : "")
+                                                    "px-2 pb-1 pt-2 font-mono text-[10px] uppercase " +
+                                                    "tracking-wider text-gray-400"
                                                 }
                                             >
-                                                <span className={"min-w-0 flex-1 truncate"}>
-                                                    {m.name}
-                                                </span>
-                                                <span
-                                                    className={"shrink-0 overflow-hidden rounded-full"}
-                                                >
-                                                    <ModelLogo slug={m.id} name={m.name} size={16} />
-                                                </span>
-                                            </button>
-                                        ))}
-                                    </div>
-                                ))}
-                                {listed.groups.length === 0 && (
-                                    <p className={"p-2 font-mono text-xs text-gray-400"}>
-                                        no models match &quot;{q}&quot;
-                                    </p>
-                                )}
-                                {listed.more > 0 && (
-                                    <p className={"border-t border-foreground/15 p-2 font-mono text-xs text-gray-400"}>
-                                        {listed.more} more — refine the search
-                                    </p>
-                                )}
-                            </div>
-                        </div>
-                    </>
-                )}
-
-                {selected?.supportsReasoning && (
-                    <div className={"relative ml-3 inline-flex items-center"}>
-                        <button
-                            type={"button"}
-                            aria-haspopup={"dialog"}
-                            aria-expanded={effortOpen}
-                            aria-label={`Reasoning effort: ${reasoning}`}
-                            onClick={() => {
-                                setEffortOpen((o) => !o);
-                                setOpen(false);
-                            }}
-                            className={
-                                "flex cursor-pointer items-center gap-1.5 py-1 px-1 font-mono " +
-                                "text-xs text-gray-400 transition-colors hover:text-foreground " +
-                                (effortOpen ? "text-foreground" : "")
-                            }
-                        >
-                            <span>{reasoning}</span>
-                            <ChevronDown
-                                aria-hidden
-                                className={`h-2.5 w-2.5 transition-transform ${effortOpen ? "rotate-180" : ""}`}
-                            />
-                        </button>
-
-                        {effortOpen && (
-                            <>
-                                <div
-                                    role={"dialog"}
-                                    aria-label={"Reasoning effort"}
-                                    className={
-                                        "absolute bottom-full left-0 z-20 mb-2 w-52 border " +
-                                        "border-foreground/15 bg-background p-3 " +
-                                        "shadow-[0_12px_40px_-12px_rgba(0,0,0,0.45)]"
-                                    }
-                                    onKeyDown={(e) => {
-                                        if (e.key === "Escape") setEffortOpen(false);
-                                    }}
-                                >
-                                    <p className={"font-mono text-xs"}>
-                                        <span className={"text-gray-400"}>effort</span> {reasoning}
-                                    </p>
-                                    <div
-                                        className={
-                                            "mt-3 flex justify-between font-mono text-[10px] text-gray-400"
-                                        }
-                                    >
-                                        <span>faster</span>
-                                        <span>smarter</span>
-                                    </div>
-                                    {/* stop buttons carry click + keyboard; the container adds
-                                        pointer-drag scrubbing (capture rides the down target) */}
-                                    <div
-                                        className={"relative mt-1.5 flex h-6 touch-none items-center"}
-                                        onPointerDown={(e) => {
-                                            // capture keeps the scrub alive when the pointer
-                                            // leaves the track; invalid ids must not kill the tap
-                                            try {
-                                                e.currentTarget.setPointerCapture(e.pointerId);
-                                            } catch {}
-                                            effortFromPointer(e);
-                                        }}
-                                        onPointerMove={(e) => {
-                                            if (e.buttons & 1) effortFromPointer(e);
-                                        }}
-                                    >
-                                        <div
-                                            aria-hidden
-                                            className={"absolute inset-x-0 h-4 rounded-full bg-foreground/10"}
-                                        />
-                                        {REASONING_LEVELS.map((r) => {
-                                            const active = r === reasoning;
-                                            return (
+                                                {g.label}
+                                            </h2>
+                                            {g.rows.map((m) => (
                                                 <button
-                                                    key={r}
+                                                    key={m.id}
                                                     type={"button"}
-                                                    title={r}
-                                                    aria-label={`effort: ${r}`}
-                                                    aria-pressed={active}
-                                                    onClick={() => chooseEffort(r)}
+                                                    role={"option"}
+                                                    aria-selected={m.id === model}
+                                                    title={m.id}
+                                                    onClick={() => pick(m.id)}
                                                     className={
-                                                        "relative flex h-6 flex-1 cursor-pointer " +
-                                                        "items-center justify-center"
+                                                        "flex w-full cursor-pointer items-center gap-2 rounded-lg " +
+                                                        "px-2 py-1.5 text-left font-mono text-xs transition-colors " +
+                                                        "hover:bg-foreground/10 " +
+                                                        (m.id === model ? "bg-foreground/10" : "")
                                                     }
                                                 >
+                                                    <span className={"min-w-0 flex-1 truncate"}>
+                                                        {m.name}
+                                                    </span>
                                                     <span
-                                                        aria-hidden
-                                                        className={
-                                                            "rounded-full transition-all " +
-                                                            (active
-                                                                ? "h-4 w-3 bg-foreground/80"
-                                                                : "h-1.5 w-1.5 bg-foreground/30")
-                                                        }
-                                                    />
+                                                        className={"shrink-0 overflow-hidden rounded-full"}
+                                                    >
+                                                        <ModelLogo slug={m.id} name={m.name} size={16} />
+                                                    </span>
                                                 </button>
-                                            );
-                                        })}
-                                    </div>
+                                            ))}
+                                        </div>
+                                    ))}
+                                    {listed.groups.length === 0 && (
+                                        <p className={"p-2 font-mono text-xs text-gray-400"}>
+                                            no models match &quot;{q}&quot;
+                                        </p>
+                                    )}
+                                    {listed.more > 0 && (
+                                        <p className={"p-2 font-mono text-xs text-gray-400"}>
+                                            {listed.more} more — refine the search
+                                        </p>
+                                    )}
                                 </div>
-                            </>
-                        )}
-                    </div>
-                )}
+                            </div>
+                        </>
+                    )}
 
-                {/* working directory — same row as the model and effort chips,
-                    pushed to the far right so it sits under the send button.
-                    `ml-auto` is what does that; nothing else in the row grows. */}
-                <button
-                    type={"button"}
-                    onClick={() => void pickCwd()}
-                    disabled={!sessionId}
-                    title={cwdError || `${cwd || "…"} — click to choose a folder`}
-                    aria-label={`Working directory: ${cwd || "loading"}. Click to choose a folder.`}
-                    className={
-                        "ml-auto flex min-w-0 cursor-pointer items-center gap-1.5 py-1 px-1 " +
-                        "font-mono text-xs transition-colors hover:text-foreground " +
-                        "disabled:cursor-default disabled:opacity-40 " +
-                        (cwdError ? "text-red-400" : "text-gray-400")
-                    }
-                >
-                    <Folder aria-hidden className={"h-3 w-3 shrink-0"} />
-                    <span className={"truncate"}>{cwd ? shortPath(cwd) : "…"}</span>
-                </button>
+                    {selected?.supportsReasoning && (
+                        <div className={"relative inline-flex items-center"}>
+                            <button
+                                type={"button"}
+                                aria-haspopup={"dialog"}
+                                aria-expanded={effortOpen}
+                                aria-label={`Reasoning effort: ${reasoning}`}
+                                onClick={() => {
+                                    setEffortOpen((o) => !o);
+                                    setOpen(false);
+                                }}
+                                className={
+                                    "flex cursor-pointer items-center gap-1.5 rounded-lg px-2 py-1 font-mono " +
+                                    "text-xs text-gray-400 transition-colors hover:bg-foreground/5 hover:text-foreground " +
+                                    (effortOpen ? "text-foreground" : "")
+                                }
+                            >
+                                <span>{reasoning}</span>
+                                <ChevronDown
+                                    aria-hidden
+                                    className={`h-2.5 w-2.5 transition-transform ${effortOpen ? "rotate-180" : ""}`}
+                                />
+                            </button>
+
+                            {effortOpen && (
+                                <>
+                                    <div
+                                        role={"dialog"}
+                                        aria-label={"Reasoning effort"}
+                                        className={
+                                            "absolute bottom-full left-0 z-20 mb-2 w-52 rounded-xl border " +
+                                            "border-foreground/10 bg-background p-3 " +
+                                            "shadow-[0_12px_40px_-12px_rgba(0,0,0,0.45)]"
+                                        }
+                                        onKeyDown={(e) => {
+                                            if (e.key === "Escape") setEffortOpen(false);
+                                        }}
+                                    >
+                                        <p className={"font-mono text-xs"}>
+                                            <span className={"text-gray-400"}>effort</span> {reasoning}
+                                        </p>
+                                        <div
+                                            className={
+                                                "mt-3 flex justify-between font-mono text-[10px] text-gray-400"
+                                            }
+                                        >
+                                            <span>faster</span>
+                                            <span>smarter</span>
+                                        </div>
+                                        {/* stop buttons carry click + keyboard; the container adds
+                                            pointer-drag scrubbing (capture rides the down target) */}
+                                        <div
+                                            className={"relative mt-1.5 flex h-6 touch-none items-center"}
+                                            onPointerDown={(e) => {
+                                                // capture keeps the scrub alive when the pointer
+                                                // leaves the track; invalid ids must not kill the tap
+                                                try {
+                                                    e.currentTarget.setPointerCapture(e.pointerId);
+                                                } catch {}
+                                                effortFromPointer(e);
+                                            }}
+                                            onPointerMove={(e) => {
+                                                if (e.buttons & 1) effortFromPointer(e);
+                                            }}
+                                        >
+                                            <div
+                                                aria-hidden
+                                                className={"absolute inset-x-0 h-4 rounded-full bg-foreground/10"}
+                                            />
+                                            {REASONING_LEVELS.map((r) => {
+                                                const active = r === reasoning;
+                                                return (
+                                                    <button
+                                                        key={r}
+                                                        type={"button"}
+                                                        title={r}
+                                                        aria-label={`effort: ${r}`}
+                                                        aria-pressed={active}
+                                                        onClick={() => chooseEffort(r)}
+                                                        className={
+                                                            "relative flex h-6 flex-1 cursor-pointer " +
+                                                            "items-center justify-center"
+                                                        }
+                                                    >
+                                                        <span
+                                                            aria-hidden
+                                                            className={
+                                                                "rounded-full transition-all " +
+                                                                (active
+                                                                    ? "h-4 w-3 bg-foreground/80"
+                                                                    : "h-1.5 w-1.5 bg-foreground/30")
+                                                            }
+                                                        />
+                                                    </button>
+                                                );
+                                            })}
+                                        </div>
+                                    </div>
+                                </>
+                            )}
+                        </div>
+                    )}
+
+                    {/* working directory — same row as the model and effort chips,
+                        pushed to the far right so it sits under the send button.
+                        `ml-auto` is what does that; nothing else in the row grows. */}
+                    <button
+                        type={"button"}
+                        onClick={() => void pickCwd()}
+                        disabled={!sessionId}
+                        title={cwdError || `${cwd || "…"} — click to choose a folder`}
+                        aria-label={`Working directory: ${cwd || "loading"}. Click to choose a folder.`}
+                        className={
+                            "ml-auto flex min-w-0 cursor-pointer items-center gap-1.5 rounded-lg px-2 py-1 " +
+                            "font-mono text-xs transition-colors hover:bg-foreground/5 hover:text-foreground " +
+                            "disabled:cursor-default disabled:opacity-40 " +
+                            (cwdError ? "text-red-400" : "text-gray-400")
+                        }
+                    >
+                        <Folder aria-hidden className={"h-3 w-3 shrink-0"} />
+                        <span className={"truncate"}>{cwd ? shortPath(cwd) : "…"}</span>
+                    </button>
+                    {streaming ? (
+                        <button
+                            type={"button"}
+                            onClick={onStop}
+                            aria-label={"Stop generating"}
+                            className={
+                                "shrink-0 cursor-pointer rounded-full bg-foreground p-2 text-xs " +
+                                "text-background transition-opacity hover:opacity-80"
+                            }
+                        >
+                            <Stop />
+                        </button>
+                    ) : (
+                        <button
+                            type={"submit"}
+                            disabled={empty}
+                            aria-label={"Send message"}
+                            className={
+                                "shrink-0 cursor-pointer rounded-full bg-foreground p-2 text-xs " +
+                                "text-background transition-opacity hover:opacity-80 " +
+                                "disabled:cursor-default disabled:opacity-25"
+                            }
+                        >
+                            <ArrowUp />
+                        </button>
+                    )}
+                </div>
             </div>
 
             {/* the branch in that directory, subordinate to the chip above it —
