@@ -1,6 +1,6 @@
 // Inbound-event dispatch: the subscription feed every real-time transport
 // reads, and the validate → claim → execute funnel every delivery goes through.
-// Port of src-tauri/src/events.rs.
+// Port of the desktop app's events.rs.
 //
 // # The interface, for the transports
 //

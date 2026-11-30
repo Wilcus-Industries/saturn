@@ -1,4 +1,4 @@
-// Port of the tests in src-tauri/src/events.rs, plus tenancy: a subscription
+// Port of the tests in the desktop app's events.rs, plus tenancy: a subscription
 // never resolves another user's variable, and ingestEvent refuses a workflow
 // that is not the caller's. The feed is cross-user and other test files write
 // workflows into the same database, so every feed assertion looks only at this

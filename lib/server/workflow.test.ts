@@ -1,4 +1,4 @@
-// Port of the tests in src-tauri/src/workflow.rs.
+// Port of the tests in the desktop app's workflow.rs.
 import { readFileSync } from "node:fs";
 import { describe, it, expect } from "vitest";
 import { fillCoords, isWorkflowGraph, validateGraph, validateGraphStrict } from "@/lib/server/workflow";

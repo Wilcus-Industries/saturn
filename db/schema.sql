@@ -32,7 +32,7 @@ create index if not exists "account_userId_idx" on "account" ("userId");
 create index if not exists "verification_identifier_idx" on "verification" ("identifier");
 
 -- ---------------------------------------------------------------------------
--- workflows and their runs (store.rs)
+-- workflows and their runs (store.ts)
 -- ---------------------------------------------------------------------------
 
 create table if not exists workflow (
@@ -70,7 +70,7 @@ create table if not exists workflow_run (
 create index if not exists workflow_run_recent on workflow_run (workflow_id, started_at desc);
 
 -- ---------------------------------------------------------------------------
--- the registry (registry.rs): MCP servers, skills, memory stores, variables,
+-- the registry (registry.ts): MCP servers, skills, memory stores, variables,
 -- and Saturn's own builtin tools (kind 'saturn'). Keyed per user, because the
 -- two seeded rows keep the same fixed ids for every user (saturn.MEMORY_ID,
 -- saturn.TOOLS_ID).
@@ -90,7 +90,7 @@ create table if not exists registry_entry (
     primary key (user_id, id)
 );
 
--- Memory store items (memory.rs). The desktop's FTS5 virtual table becomes a
+-- Memory store items (memory.ts). The desktop's FTS5 virtual table becomes a
 -- plain table with a generated tsvector: search is still lexical relevance over
 -- the text, with no embedding call. 'simple' over the text with every
 -- non-alphanumeric run blanked out is FTS5's default unicode61 tokenizer —
@@ -99,7 +99,7 @@ create table if not exists registry_entry (
 -- "/etc/x.conf" as single lexemes, so "example" would not find them
 -- (memory.ts splits the query the same way). The FTS rowid the Rust handed
 -- out as an item id is now a real uuid `id`.
--- The FK replaces registry.rs's manual `delete from memory_item where entry_id`
+-- The FK replaces the desktop's manual `delete from memory_item where entry_id`
 -- sweep: deleting the store deletes its items.
 create table if not exists memory_item (
     id         uuid primary key,
@@ -116,7 +116,7 @@ create index if not exists memory_item_tsv on memory_item using gin (tsv);
 create index if not exists memory_item_entry on memory_item (user_id, entry_id, created_at desc);
 
 -- ---------------------------------------------------------------------------
--- Saturn Agent chats (saturn.rs)
+-- Saturn Agent chats (saturn.ts)
 -- ---------------------------------------------------------------------------
 
 create table if not exists saturn_session (
@@ -146,7 +146,7 @@ create table if not exists saturn_message (
 create index if not exists saturn_message_session on saturn_message (session_id, id);
 
 -- ---------------------------------------------------------------------------
--- GitHub poller cursors (github.rs). Their own table rather than the graph or a
+-- GitHub poller cursors (github.ts). Their own table rather than the graph or a
 -- registry row: keyed by "repo\nresource\nbranch", written ~120 times an hour.
 -- ---------------------------------------------------------------------------
 
@@ -161,7 +161,7 @@ create table if not exists github_cursor (
 
 -- ---------------------------------------------------------------------------
 -- Secrets (secrets.ts), replacing the macOS Keychain. `account` is the
--- Keychain account name secrets.rs derived from the Secret; `ciphertext` is
+-- Keychain account name the desktop derived from the Secret; `ciphertext` is
 -- AES-256-GCM under SATURN_SECRET_KEY. Write-only: no read path returns it.
 -- ---------------------------------------------------------------------------
 

@@ -1,6 +1,6 @@
 // The save-time half of `lib/workflow.ts`: the absolute graph caps and the
 // shape guard the designer's autosave has to pass. Port of
-// src-tauri/src/workflow.rs.
+// the desktop app's workflow.rs.
 //
 // The *runtime* graph model lives in `interpreter.ts` and is deliberately
 // lenient — it ignores unknown fields, tolerates duplicate node ids and never

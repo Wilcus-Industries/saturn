@@ -1,7 +1,7 @@
 // The MCP Streamable-HTTP client (tool discovery, tool calls) plus the OAuth 2.1
 // flow MCP servers use: protected-resource metadata → authorization-server
 // metadata → dynamic client registration → PKCE authorization code. Port of
-// src-tauri/src/mcp.rs.
+// the desktop app's mcp.rs.
 //
 // The egress guard is BACK on a hosted server (contract §5). The URL policy is
 // http.ts's: `parseRequestUrl` (scheme-only) plus `assertPublicUrl`, which is a

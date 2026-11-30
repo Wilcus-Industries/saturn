@@ -1,4 +1,4 @@
-// The per-provider integration senders. Port of src-tauri/src/integrations.rs.
+// The per-provider integration senders. Port of the desktop app's integrations.rs.
 // SECURITY-CRITICAL and translated as-is, not improved: config arrives from the
 // graph and is untrusted, so every value that reaches a URL *path* is
 // shape-checked first.

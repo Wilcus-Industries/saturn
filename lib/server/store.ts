@@ -1,4 +1,4 @@
-// Workflows and their runs: port of src-tauri/src/store.rs.
+// Workflows and their runs: port of the desktop app's store.rs.
 //
 // The desktop's `Store` was one SQLite connection behind a Mutex; here every
 // method is a function over the one `pg` pool (`db`), taking `userId` first,

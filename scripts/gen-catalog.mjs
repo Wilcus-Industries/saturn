@@ -4,7 +4,7 @@
 // descriptors in lib/integrations.ts — pre-Phase-B lib/workflow.ts spread
 // exactly these two .map()s into CATALOG at runtime, so drift was impossible;
 // freezing the expansion into JSON made it possible and silent. Add an action,
-// rename a config field, add an event, and both the designer and the Rust
+// rename a config field, add an event, and both the designer and the server
 // interpreter read a catalog that no longer matches the descriptors.
 //
 //   node scripts/gen-catalog.mjs          rewrite catalog.json

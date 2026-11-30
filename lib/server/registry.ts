@@ -1,4 +1,4 @@
-// Port of src-tauri/src/registry.rs: the user's own node types — MCP servers,
+// Port of the desktop app's registry.rs: the user's own node types — MCP servers,
 // skills, memory stores, variables, and Saturn's builtin-tools row — and the
 // CRUD the settings/designer forms drive. The client-safe half (types, caps,
 // the uuid check, `canCallTool`, `buildUserCatalog`) is `lib/registry.ts`, and

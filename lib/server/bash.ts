@@ -1,5 +1,5 @@
 // The shell tool: a model-written command handed to `/bin/sh -c`. Port of
-// src-tauri/src/bash.rs.
+// the desktop app's bash.rs.
 //
 // **Self-hosted only.** On a hosted server this is remote code execution for
 // anyone who can sign up, so with `env.selfHosted` false the tool does not exist

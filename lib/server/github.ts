@@ -1,5 +1,5 @@
 // GitHub events, by polling one endpoint per watched resource. Port of
-// src-tauri/src/github.rs.
+// the desktop app's github.rs.
 //
 // The deleted `lib/github.server.ts` polled `/repos/{o}/{r}/events` and was
 // blamed for lag; its own header comment names the real cause — that endpoint

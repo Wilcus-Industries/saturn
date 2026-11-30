@@ -1,4 +1,4 @@
-// The Discord Gateway listener. Port of src-tauri/src/gateway.rs (itself a port
+// The Discord Gateway listener. Port of the desktop app's gateway.rs (itself a port
 // of the pre-pivot lib/gateway.server.ts).
 //
 // One WebSocket per distinct bot token across ALL users (several workflows — of

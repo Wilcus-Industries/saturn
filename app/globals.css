@@ -19,9 +19,8 @@
   }
 }
 
-/* No rubber-band. This is a window, not a web page: WKWebView's elastic
-   overscroll drags the whole document — the sticky top bar included — past the
-   window edge on a trackpad flick. */
+/* No rubber-band: elastic overscroll drags the whole document — the sticky top
+   bar included — past the viewport edge on a trackpad flick. */
 html {
   overscroll-behavior: none;
 }

@@ -1,6 +1,6 @@
 // Saturn Agent: the streaming chat that is the app's front door, its persisted
 // sessions, and the tool surface it drives Saturn's own data with. Port of
-// src-tauri/src/saturn.rs.
+// the desktop app's saturn.rs.
 //
 // One file on purpose. A session has exactly one reader and one writer, the
 // tool surface has exactly one caller, and `runTurn` is the thing that binds

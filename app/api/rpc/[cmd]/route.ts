@@ -9,7 +9,9 @@
 //   413 — a body over MAX_RPC_BODY: one process serves everyone, so no caller
 //         gets to make it buffer an arbitrary upload
 //   400 { error } — the handler threw: a user-facing message, as `Err(String)`
-//   500 { error } — something threw a non-Error; logged here, not sent
+//   500 { error } — a database error or a non-Error; logged here, not sent (a
+//         raw Postgres message is not something a caller should read)
+import { DatabaseError } from "pg";
 import { commands } from "@/lib/server/commands";
 import { env } from "@/lib/server/env";
 import { readCapped } from "@/lib/server/http";
@@ -44,8 +46,14 @@ export async function POST(req: Request, ctx: { params: Promise<{ cmd: string }>
         return Response.json(result ?? null);
     } catch (e) {
         if (e instanceof Unauthorized) return Response.json({ error: "Unauthorized" }, { status: 401 });
-        if (e instanceof Error) return Response.json({ error: e.message }, { status: 400 });
-        console.error("rpc: non-Error thrown", e);
+        if (e instanceof DatabaseError) {
+            // code + message only: `detail` can quote row values
+            console.error("rpc: database error", e.code, e.message);
+        } else if (e instanceof Error) {
+            return Response.json({ error: e.message }, { status: 400 });
+        } else {
+            console.error("rpc: non-Error thrown", e);
+        }
         return Response.json({ error: "Internal error" }, { status: 500 });
     }
 }

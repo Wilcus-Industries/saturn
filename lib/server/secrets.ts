@@ -1,4 +1,4 @@
-// The secrets layer: port of src-tauri/src/secrets.rs. The desktop kept these
+// The secrets layer: port of the desktop app's secrets.rs. The desktop kept these
 // in the macOS Keychain; the web app keeps them in the `secret` table, sealed
 // with AES-256-GCM under `env.secretKey` (SATURN_SECRET_KEY). Everything the
 // Postgres schema once kept in plaintext columns — the OpenRouter key, a

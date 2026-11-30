@@ -1,4 +1,4 @@
-// The Telegram Bot API long-poller. Port of src-tauri/src/telegram.rs (itself a
+// The Telegram Bot API long-poller. Port of the desktop app's telegram.rs (itself a
 // port of the hosted app's lib/telegram.server.ts).
 //
 // One `getUpdates` loop per distinct bot token — across ALL users — holding the

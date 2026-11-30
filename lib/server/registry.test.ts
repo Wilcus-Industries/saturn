@@ -1,4 +1,4 @@
-// Port of the tests in src-tauri/src/registry.rs, plus tenancy, the seeded rows
+// Port of the tests in the desktop app's registry.rs, plus tenancy, the seeded rows
 // and the refresh single-flight. `testUser()` makes a user with no seeded rows
 // (seedUser is not called), which is what the Rust's `Tmp` did by deleting them.
 import { describe, expect, it } from "vitest";

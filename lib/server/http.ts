@@ -1,5 +1,5 @@
 // The http-request node's sender, and the URL policy it shares with the MCP
-// client. Port of src-tauri/src/http.rs.
+// client. Port of the desktop app's http.rs.
 //
 // Two layers, because the threat model now depends on who runs the server:
 //   - `parseRequestUrl` is scheme-only, exactly as the desktop app's: on a

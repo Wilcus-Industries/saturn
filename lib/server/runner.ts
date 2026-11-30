@@ -1,4 +1,4 @@
-// Run execution + the cron scheduler. Port of src-tauri/src/runner.rs, which
+// Run execution + the cron scheduler. Port of the desktop app's runner.rs, which
 // ported executeWorkflowRun, executeAgentTurn, executeMcpTool and
 // runDueWorkflows (lib/runner.server.ts) and startScheduler
 // (lib/scheduler.server.ts).
