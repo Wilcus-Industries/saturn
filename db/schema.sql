@@ -92,8 +92,12 @@ create table if not exists registry_entry (
 
 -- Memory store items (memory.rs). The desktop's FTS5 virtual table becomes a
 -- plain table with a generated tsvector: search is still lexical relevance over
--- the text, with no embedding call. 'simple' matches FTS5's default tokenizer —
--- lowercased words, no stemming, no stop words. The FTS rowid the Rust handed
+-- the text, with no embedding call. 'simple' over the text with every
+-- non-alphanumeric run blanked out is FTS5's default unicode61 tokenizer —
+-- lowercased alphanumeric runs, no stemming, no stop words. Without the
+-- regexp_replace the pg parser keeps "api.example.com", "me@x.io" and
+-- "/etc/x.conf" as single lexemes, so "example" would not find them
+-- (memory.ts splits the query the same way). The FTS rowid the Rust handed
 -- out as an item id is now a real uuid `id`.
 -- The FK replaces registry.rs's manual `delete from memory_item where entry_id`
 -- sweep: deleting the store deletes its items.
@@ -103,7 +107,8 @@ create table if not exists memory_item (
     entry_id   uuid not null,
     content    text not null,
     created_at bigint not null,
-    tsv        tsvector generated always as (to_tsvector('simple', content)) stored,
+    tsv        tsvector generated always as
+                   (to_tsvector('simple', regexp_replace(content, '[^[:alnum:]]+', ' ', 'g'))) stored,
     foreign key (user_id, entry_id) references registry_entry (user_id, id) on delete cascade
 );
 create index if not exists memory_item_tsv on memory_item using gin (tsv);
