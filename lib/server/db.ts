@@ -13,7 +13,14 @@ pg.types.setTypeParser(pg.types.builtins.INT8, Number);
 
 const g = globalThis as { saturnPool?: pg.Pool };
 
-export const db: pg.Pool = (g.saturnPool ??= new pg.Pool({ connectionString: env.databaseUrl }));
+if (!g.saturnPool) {
+    g.saturnPool = new pg.Pool({ connectionString: env.databaseUrl });
+    // an idle client dropped by the server emits here; unhandled, it would kill
+    // the process and every background loop with it
+    g.saturnPool.on("error", (e) => console.error("postgres pool:", e.message));
+}
+
+export const db: pg.Pool = g.saturnPool;
 
 /** Runs `fn` in one transaction on one client: commits on return, rolls back on throw. */
 export async function withTx<T>(fn: (tx: pg.PoolClient) => Promise<T>): Promise<T> {
