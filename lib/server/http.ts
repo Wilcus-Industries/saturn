@@ -1,0 +1,341 @@
+// The http-request node's sender, and the URL policy it shares with the MCP
+// client. Port of src-tauri/src/http.rs.
+//
+// Two layers, because the threat model now depends on who runs the server:
+//   - `parseRequestUrl` is scheme-only, exactly as the desktop app's: on a
+//     single-user install every URL in play is the user's own, and reaching
+//     Ollama, a NAS or an MCP server on 127.0.0.1 is the point.
+//   - `assertPublicUrl` is the hosted egress guard (contract §5): unless the
+//     operator set SATURN_SELF_HOSTED=1, a URL arrives from an untrusted account,
+//     so it must not reach loopback, private, link-local, CGNAT, unique-local or
+//     cloud-metadata addresses. It resolves DNS and checks every address.
+//
+// Both run on the first hop AND on every redirect hop — redirects are followed
+// by hand (`redirect: "manual"`), because fetch's own follower would chase a 30x
+// onto file:/data: or, here, from a public host onto 169.254.169.254.
+
+import { lookup } from "node:dns/promises";
+import { BlockList, isIP } from "node:net";
+import { env } from "@/lib/server/env";
+import { errMsg } from "@/lib/server/util";
+
+const HTTP_METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE"];
+const MAX_URL = 2048;
+const MAX_HEADERS = 20;
+const MAX_HEADER_VALUE = 2048;
+const MAX_REQUEST_BODY = 65_536;
+const MAX_REDIRECTS = 5;
+const MAX_RESPONSE_BYTES = 1_048_576; // 1 MiB read cap
+const MAX_RESULT_BODY = 16_384; // chars of raw body kept in the result
+const TOTAL_DEADLINE_MS = 20_000;
+const SEND_TIMEOUT_MS = 15_000;
+// hop-by-hop / length headers the client owns — a caller must not set them
+const FORBIDDEN_HEADERS = [
+    "host",
+    "content-length",
+    "transfer-encoding",
+    "connection",
+    "upgrade",
+    "expect",
+    "accept-encoding",
+];
+const REDIRECT_STATUS = [301, 302, 303, 307, 308];
+const HEADER_NAME = /^[a-z0-9!#$%&'*+.^_`|~-]{1,64}$/i;
+
+/**
+ * The URL policy for the http-request node **and** the MCP client: scheme
+ * only. Private addresses, plain http and localhost all pass here — on a
+ * self-hosted install the node exists to reach Ollama on 11434, a NAS or Home
+ * Assistant, and an MCP server is just as often a CLI serving
+ * `http://127.0.0.1:8765/mcp`. A hosted server adds `assertPublicUrl` on top.
+ *
+ * Called on every redirect hop: a 302 must not be able to walk the request off
+ * http(s) entirely (file:, data:, ftp:). Sync and resolver-free, so a save-time
+ * check (registry) can use it too.
+ */
+export function parseRequestUrl(raw: string): URL {
+    let url: URL;
+    try {
+        url = new URL(raw);
+    } catch {
+        throw new Error("Invalid server URL");
+    }
+    if (url.protocol !== "http:" && url.protocol !== "https:") {
+        throw new Error("Server URL must be http or https");
+    }
+    return url;
+}
+
+// --- the hosted egress guard -----------------------------------------------
+
+const BLOCKED = new BlockList();
+// IPv4 special-use / private ranges (RFC 5735 / 6598 / 1918)
+for (const [net, prefix] of [
+    ["0.0.0.0", 8], ["10.0.0.0", 8], ["100.64.0.0", 10], ["127.0.0.0", 8],
+    ["169.254.0.0", 16], ["172.16.0.0", 12], ["192.0.0.0", 24], ["192.0.2.0", 24],
+    ["192.88.99.0", 24], ["192.168.0.0", 16], ["198.18.0.0", 15], ["198.51.100.0", 24],
+    ["203.0.113.0", 24], ["224.0.0.0", 4], ["240.0.0.0", 4],
+] as const) {
+    BLOCKED.addSubnet(net, prefix, "ipv4");
+}
+// IPv6 special-use ranges. ::ffff:0:0/96 (IPv4-mapped) must NOT be listed:
+// BlockList canonicalizes plain IPv4 as mapped-v6 internally, so that subnet
+// would match every IPv4 address and block all IPv4-only hosts. Mapped
+// literals are still safe — BlockList checks them against the v4 rules
+// (dotted and hex forms alike), so ::ffff:127.0.0.1 stays blocked.
+BLOCKED.addAddress("::", "ipv6"); // unspecified
+BLOCKED.addAddress("::1", "ipv6"); // loopback
+for (const [net, prefix] of [
+    ["64:ff9b::", 96], // NAT64
+    ["100::", 64], // discard-only
+    ["fc00::", 7], // unique-local (incl. fd00:ec2::254, the AWS v6 metadata)
+    ["fe80::", 10], // link-local
+    ["ff00::", 8], // multicast
+    ["2001:db8::", 32], // documentation
+] as const) {
+    BLOCKED.addSubnet(net, prefix, "ipv6");
+}
+
+function ipBlocked(ip: string): boolean {
+    const fam = isIP(ip);
+    if (fam === 0) return true; // unparseable → refuse
+    return BLOCKED.check(ip, fam === 4 ? "ipv4" : "ipv6");
+}
+
+/**
+ * The hosted egress guard: every address `url`'s host resolves to must be
+ * public. A no-op when `env.selfHosted` — that operator trusts every account
+ * with the host machine, and the desktop's local-network reach is the point.
+ * Call it after `parseRequestUrl`, on every hop, right before the fetch.
+ */
+export async function assertPublicUrl(url: URL): Promise<void> {
+    if (env.selfHosted) return;
+    // bracketed IPv6 hostnames arrive from URL.hostname as "[::1]"
+    const host = url.hostname.replace(/^\[(.*)\]$/, "$1");
+    if (isIP(host) !== 0) {
+        if (ipBlocked(host)) throw new Error("Server URL must be a public host");
+        return;
+    }
+    // ponytail: DNS rebinding is residual — fetch resolves the name again, so a
+    // host that answers public here and private a moment later gets through. Pin
+    // the checked address into the connection (an undici dispatcher with a
+    // custom `lookup`) if hosted Saturn ever faces a targeted attacker.
+    let addrs: { address: string }[];
+    try {
+        addrs = await lookup(host, { all: true });
+    } catch {
+        throw new Error("Could not resolve server host");
+    }
+    if (addrs.length === 0 || addrs.some((a) => ipBlocked(a.address))) {
+        throw new Error("Server host resolves to a non-public address");
+    }
+}
+
+// --- transport plumbing ----------------------------------------------------
+
+/**
+ * A transport failure, rendered WITHOUT the request URL or a header value.
+ *
+ * This is a secret leak, not cosmetics: every one of these strings ends up in
+ * `workflow_run.error` and the persisted `workflow_run.log`, and a request
+ * routinely carries a secret — a Telegram bot token rides in the URL path,
+ * `{{var:…}}` substitutes plaintext into an http node's query string, and a
+ * Discord bot token sits in the authorization header. fetch rejects a network
+ * failure as a bare "fetch failed" with the useful part (ECONNREFUSED, a TLS
+ * error) on `cause`, which names at most a host; a request it refuses to build
+ * is a cause-less TypeError that quotes the offending header value verbatim, so
+ * that one is never echoed. A timeout reads "timed out" (the Rust checked
+ * `is_timeout()` at every call site before reaching for this). Every fetch
+ * error in lib/server goes through here.
+ */
+export function netError(e: unknown): string {
+    const err = e as { name?: string; cause?: { name?: string } } | null;
+    if (err?.name === "TimeoutError" || err?.cause?.name === "ConnectTimeoutError") return "timed out";
+    return err?.cause !== undefined ? errMsg(err.cause) : "builder error";
+}
+
+/**
+ * Reads at most `max` bytes of a response body and cancels the rest, so a huge
+ * or endless body cannot exhaust memory. `truncated` says there was more.
+ */
+export async function readCapped(res: Response, max: number): Promise<{ bytes: Buffer; truncated: boolean }> {
+    const chunks: Uint8Array[] = [];
+    let n = 0;
+    const reader = res.body?.getReader();
+    while (reader) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        chunks.push(value);
+        n += value.byteLength;
+        if (n > max) {
+            await reader.cancel().catch(() => {});
+            break;
+        }
+    }
+    const all = Buffer.concat(chunks);
+    return { bytes: all.subarray(0, max), truncated: all.length > max };
+}
+
+// --- headers ---------------------------------------------------------------
+
+/**
+ * Parses the headers textarea into lowercased keys. Lowercasing collapses
+ * case-insensitive header names, making the forbidden-strip and the "user's
+ * value wins over defaults" checks trivial.
+ */
+function parseHeaders(raw: string): Record<string, string> {
+    const trimmed = raw.trim();
+    if (!trimmed) return {};
+    let parsed: unknown;
+    try {
+        parsed = JSON.parse(trimmed);
+    } catch {
+        throw new Error("headers must be a JSON object");
+    }
+    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+        throw new Error("headers must be a JSON object");
+    }
+    const entries = Object.entries(parsed);
+    if (entries.length > MAX_HEADERS) throw new Error(`too many headers (max ${MAX_HEADERS})`);
+    const out: Record<string, string> = {};
+    for (const [name, value] of entries) {
+        if (typeof value !== "string") throw new Error(`header "${name}" must be a string`);
+        if (!HEADER_NAME.test(name)) throw new Error(`invalid header name "${name}"`);
+        if (value.length > MAX_HEADER_VALUE) throw new Error(`header "${name}" value is too long`);
+        if (/[\r\n]/.test(value)) throw new Error(`header "${name}" value has a line break`);
+        const lower = name.toLowerCase();
+        if (FORBIDDEN_HEADERS.includes(lower)) continue; // the client controls these
+        out[lower] = value;
+    }
+    return out;
+}
+
+// --- the sender ------------------------------------------------------------
+
+/**
+ * One outbound HTTP request. Non-2xx responses are data (the user branches on
+ * `status` with an if node), not errors. Throws a user-facing message prefixed
+ * "http request: " so the console and the run log can render it.
+ */
+export async function send(config: Record<string, string>): Promise<string> {
+    try {
+        return await sendInner(config);
+    } catch (e) {
+        throw new Error(`http request: ${errMsg(e)}`);
+    }
+}
+
+async function sendInner(config: Record<string, string>): Promise<string> {
+    const get = (k: string) => config[k] ?? "";
+
+    const method = get("method").trim().toUpperCase() || "GET";
+    if (!HTTP_METHODS.includes(method)) throw new Error(`unsupported method "${method}"`);
+    const startUrl = get("url").trim();
+    if (!startUrl) throw new Error("url is empty");
+    if (startUrl.length > MAX_URL) throw new Error("url is too long");
+    const headers = parseHeaders(get("headers"));
+
+    // body rides non-GET requests only; a GET body is silently dropped
+    let body: string | undefined;
+    if (method !== "GET") {
+        const raw = get("body");
+        if (raw.length > MAX_REQUEST_BODY) throw new Error("body is too large");
+        if (raw) {
+            headers["content-type"] ??= "application/json";
+            body = raw;
+        }
+    }
+    // defaults sit UNDER the user's headers (theirs already occupy the key)
+    headers.accept ??= "*/*";
+    headers["user-agent"] ??= "saturn-workflow/1.0";
+
+    const deadline = Date.now() + TOTAL_DEADLINE_MS;
+    let current = startUrl;
+    let curMethod = method;
+    let curBody = body;
+    // every hop either assigns it or throws
+    let res!: Response;
+    for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
+        const remaining = deadline - Date.now();
+        if (remaining <= 0) throw new Error("timed out");
+        const url = parseRequestUrl(current);
+        await assertPublicUrl(url);
+        try {
+            res = await fetch(url, {
+                method: curMethod,
+                headers,
+                body: curMethod === "GET" ? undefined : curBody,
+                redirect: "manual",
+                // bounds this hop, including the final body read below
+                signal: AbortSignal.timeout(Math.min(remaining, SEND_TIMEOUT_MS)),
+            });
+        } catch (e) {
+            throw new Error(netError(e));
+        }
+
+        if (!REDIRECT_STATUS.includes(res.status)) break;
+        const location = res.headers.get("location");
+        if (location === null) break; // a 30x without Location is just the response
+        await res.body?.cancel().catch(() => {});
+        if (hop === MAX_REDIRECTS) throw new Error("too many redirects");
+        let next: URL;
+        try {
+            next = new URL(location, url);
+        } catch {
+            throw new Error("invalid redirect location");
+        }
+        // credentials never follow a cross-origin redirect (mirrors the fetch
+        // spec's Authorization strip — a service must not be able to 30x a
+        // wired bearer token onto a foreign host)
+        if (next.origin !== url.origin) {
+            delete headers.authorization;
+            delete headers.cookie;
+        }
+        current = next.toString();
+        // 301/302/303 downgrade the method to GET and drop the request body
+        if (res.status === 301 || res.status === 302 || res.status === 303) {
+            curMethod = "GET";
+            curBody = undefined;
+            delete headers["content-type"];
+        }
+    }
+
+    const status = res.status;
+    const contentType = res.headers.get("content-type") ?? "";
+
+    // read capped at 1 MiB so a huge body cannot exhaust memory
+    let read: { bytes: Buffer; truncated: boolean };
+    try {
+        read = await readCapped(res, MAX_RESPONSE_BYTES);
+    } catch (e) {
+        throw new Error(netError(e));
+    }
+    let truncated = read.truncated;
+    const text = read.bytes.toString("utf8");
+
+    // embed a parsed JSON body when whole (single-extract UX), else raw text
+    let outBody: unknown;
+    if (contentType.toLowerCase().includes("json") && !truncated) {
+        try {
+            const parsed: unknown = JSON.parse(text);
+            if (typeof parsed === "object" && parsed !== null) outBody = parsed;
+        } catch {
+            // not valid JSON — fall through to raw text
+        }
+    }
+    if (outBody === undefined) {
+        outBody = text;
+        if (text.length > MAX_RESULT_BODY) {
+            outBody = text.slice(0, MAX_RESULT_BODY);
+            truncated = true;
+        }
+    }
+
+    // key order is part of the node's `response` value output
+    return JSON.stringify({
+        status: String(status),
+        contentType,
+        body: outBody,
+        ...(truncated ? { truncated: "true" } : {}),
+    });
+}

@@ -1,14 +1,15 @@
 "use client";
 
-// The one seam between the React app and the Rust backend. Everything that used
-// to be a server action, a server component's `db.query`, or a `fetch` to
-// `app/api/` comes through here.
+// The one seam between the React app and the server. Pages stay client
+// components and reach the backend only through here.
 //
 // Two shapes, because the backend speaks in exactly two:
 //
-//   `call()`   — request/response, over Tauri IPC. Replaces server actions.
-//   `onEvent()`— Rust pushing without being asked. Replaces the NDJSON stream
-//                and, in a roundabout way, `revalidatePath`.
+//   `call()`   — request/response: POST /api/rpc/<cmd> with the args as JSON
+//                (app/api/rpc/[cmd]/route.ts → lib/server/commands.ts).
+//   `onEvent()`— the server pushing without being asked: one EventSource on
+//                /api/events per page, shared by every listener and
+//                multiplexed by event name (lib/server/bus.ts feeds it).
 //
 // On `revalidatePath`: there is deliberately no equivalent. A mutation the user
 // just made is awaited by the caller, so the caller refetches — no invalidation
@@ -17,18 +18,27 @@
 // `data-changed`, which `useAsync` already listens for. 23 revalidatePath calls
 // collapse to one event and an await.
 import { useCallback, useEffect, useRef, useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
 
-/// Every Rust command returns `Result<T, String>`; Tauri rejects with the raw
-/// string, which is not an Error and so loses its message through most of
-/// React's error paths. Normalize once, here.
+/// A command returns its JSON result or fails with `{ error }`; either way the
+/// caller sees a value or a thrown Error carrying the server's message. A 401
+/// means the session is gone, so the browser goes to sign in again.
 export async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
-    try {
-        return await invoke<T>(cmd, args);
-    } catch (err) {
-        throw new Error(typeof err === "string" ? err : String(err));
+    const res = await fetch(`/api/rpc/${encodeURIComponent(cmd)}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(args ?? {}),
+    });
+    if (res.status === 401) {
+        window.location.assign("/login");
+        throw new Error("Signed out");
     }
+    // a proxy's HTML error page is not JSON; fall back to the status line
+    const body: unknown = await res.json().catch(() => null);
+    if (!res.ok) {
+        const error = (body as { error?: unknown } | null)?.error;
+        throw new Error(typeof error === "string" ? error : `${res.status} ${res.statusText}`);
+    }
+    return body as T;
 }
 
 /// Fire-and-forget for the paths that genuinely cannot await (unmount flushes).
@@ -36,20 +46,44 @@ export const callVoid = (cmd: string, args?: Record<string, unknown>) => {
     void call(cmd, args).catch(() => {});
 };
 
-/// The returned unlisten swallows its own rejection. tauri 2.11.5's
-/// `unlisten_js_script` (event/mod.rs:217) guards the per-event bucket but not
-/// the eventId inside it, and Rust eval's the *registration* script into the
-/// webview asynchronously — so unlistening the instant `listen()` resolves can
-/// beat the registration in and read `.handlerId` off undefined. Every caller
-/// here does exactly that on the torn-down-while-in-flight path. Nothing is lost
-/// by ignoring it: the throw means there was no listener to unregister.
-/// ponytail: swallows every unlisten failure, not just this one. Drop the whole
-/// wrapper when upstream adds the null check — do not grow it into a filter.
-export const onEvent = <T,>(name: string, fn: (payload: T) => void) =>
-    listen<T>(name, (e) => fn(e.payload)).then(
-        // typed `() => void`, actually async — Promise.resolve adopts the real one
-        (un) => () => void Promise.resolve(un()).catch(() => {}),
-    );
+const listeners = new Map<string, Set<(payload: unknown) => void>>();
+let source: EventSource | undefined;
+let connectedBefore = false;
+
+function openEvents() {
+    const es = new EventSource("/api/events");
+    source = es;
+    // Events sent while the stream was down are gone; a reconnect tells every
+    // page to refetch, which is all a missed `data-changed` would have done.
+    es.onopen = () => {
+        if (connectedBefore) listeners.get(DATA_CHANGED)?.forEach((fn) => fn(null));
+        connectedBefore = true;
+    };
+    es.onmessage = (e: MessageEvent<string>) => {
+        const { name, payload } = JSON.parse(e.data) as { name: string; payload: unknown };
+        listeners.get(name)?.forEach((fn) => fn(payload));
+    };
+    // EventSource retries a dropped connection itself, but gives up for good on
+    // a non-200 answer (a 401, a proxy's 502 mid-restart) — so retry that here.
+    // ponytail: a signed-out tab polls every 5s until its next call() redirects
+    // it; add backoff if idle tabs ever matter.
+    es.onerror = () => {
+        if (es.readyState !== EventSource.CLOSED) return;
+        source = undefined;
+        setTimeout(() => source ?? openEvents(), 5000);
+    };
+}
+
+/// Resolves to the unlisten. Async only because callers were written against
+/// Tauri's `listen`; the stream opens on the first listener and stays open.
+export const onEvent = <T,>(name: string, fn: (payload: T) => void): Promise<() => void> => {
+    const handler = (payload: unknown) => fn(payload as T);
+    let set = listeners.get(name);
+    if (!set) listeners.set(name, (set = new Set()));
+    set.add(handler);
+    if (!source) openEvents();
+    return Promise.resolve(() => void set.delete(handler));
+};
 
 /// Payload of the `run-log` event Rust pushes while a run executes, and the
 /// shape stored in `workflow_run.log`. Lives here because this is the seam it
