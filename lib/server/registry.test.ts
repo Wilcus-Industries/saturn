@@ -6,40 +6,36 @@ import { db } from "@/lib/server/db";
 import type { DiscoveredTool, TokenSet } from "@/lib/server/mcp";
 import {
     buildUserCatalog,
-    canCallTool,
     deleteEntry,
     type Entry,
-    freshMcpTokenWith,
+    freshMcpToken,
     getUserRegistry,
     importSkill,
     MAX_ENTRIES_PER_KIND,
-    MAX_MCP_TOOLS,
     type McpOauth,
-    type McpTool,
     mcpSecrets,
     mergeTools,
     parseTools,
     saveEntry,
-    saveMcpServerWith,
+    saveMcpServer,
     saveVariable,
     setMcpTools,
     setSaturnTools,
     skillFromText,
     storeMcpOauth,
-    urlGuard,
     variableLookup,
     variableValue,
     writeMcpOauth,
 } from "@/lib/server/registry";
+import { canCallTool, MAX_MCP_TOOLS, type McpTool } from "@/lib/registry";
 import { MEMORY_ID, TOOLS_ID } from "@/lib/server/saturn";
 import { get, has, Secret, set } from "@/lib/server/secrets";
 import { seedUser } from "@/lib/server/store";
 import { testUser } from "@/lib/server/testing";
 
-const httpsOk = () => {};
 const only = (rows: Entry[], kind: string) => rows.find((r) => r.kind === kind)!;
 const mcp = (u: string, token = "", url = "https://s.test/mcp") =>
-    saveMcpServerWith(u, null, "S", url, token, false, "[]", httpsOk);
+    saveMcpServer(u, null, "S", url, token, false, "[]");
 const never = async (): Promise<TokenSet> => {
     throw new Error("must not refresh");
 };
@@ -75,9 +71,9 @@ describe("registry CRUD", () => {
     /** CRUD for all four kinds plus the config round trip. */
     it("round trips every kind", async () => {
         const u = await testUser();
-        const m = await saveMcpServerWith(
+        const m = await saveMcpServer(
             u, null, "Notion", "https://mcp.notion.com/mcp", "tok-123", false,
-            `[{"name":"search","access":"read","enabled":true}]`, httpsOk,
+            `[{"name":"search","access":"read","enabled":true}]`,
         );
         const skill = await saveEntry(u, "skill", null, "Tone", "", "write tersely");
         const memory = await saveEntry(u, "memory", null, "Notes", "", "long term");
@@ -149,10 +145,10 @@ describe("registry CRUD", () => {
     it("a blank token box keeps the stored token", async () => {
         const u = await testUser();
         const id = await mcp(u, "tok-original");
-        await saveMcpServerWith(u, id, "S renamed", "https://s.test/mcp", "", false, "[]", httpsOk);
+        await saveMcpServer(u, id, "S renamed", "https://s.test/mcp", "", false, "[]");
         expect(await get(u, Secret.McpToken(id))).toBe("tok-original");
 
-        await saveMcpServerWith(u, id, "S", "https://s.test/mcp", "ignored", true, "[]", httpsOk);
+        await saveMcpServer(u, id, "S", "https://s.test/mcp", "ignored", true, "[]");
         expect(await has(u, Secret.McpToken(id))).toBe(false);
 
         // same convention on a secret variable, where mode comes from storage
@@ -260,7 +256,7 @@ describe("registry CRUD", () => {
         // an uppercase id updates the row and writes the secret under the
         // canonical account — never a second, unsweepable one
         const id = await mcp(u);
-        expect(await saveMcpServerWith(u, id.toUpperCase(), "S", "https://s.test/mcp", "tok", false, "[]", httpsOk)).toBe(id);
+        expect(await saveMcpServer(u, id.toUpperCase(), "S", "https://s.test/mcp", "tok", false, "[]")).toBe(id);
         expect(await has(u, Secret.McpToken(id))).toBe(true);
         expect(await deleteEntry(u, id.toUpperCase())).toBe(true);
         expect(await count(`select count(*) from secret where user_id = $1`, [u])).toBe(0);
@@ -269,19 +265,14 @@ describe("registry CRUD", () => {
     /** The save-time URL guard: a refused URL leaves no row and no secret. */
     it("a refused server url writes nothing", async () => {
         const u = await testUser();
-        const refuse = () => {
-            throw new Error("Server URL must be https");
-        };
-        await expect(
-            saveMcpServerWith(u, null, "S", "http://169.254.169.254/", "tok", false, "[]", refuse),
-        ).rejects.toThrow("Server URL must be https");
+        const save = (url: string) => saveMcpServer(u, null, "S", url, "tok", false, "[]");
+        await expect(save("file:///etc/passwd")).rejects.toThrow("Server URL must be http or https");
+        await expect(save("not a url")).rejects.toThrow("Invalid server URL");
         expect(await getUserRegistry(u)).toEqual([]);
         expect(await count(`select count(*) from secret where user_id = $1`, [u])).toBe(0);
 
-        // the production guard is scheme-only and resolver-free
-        expect(() => urlGuard("http://127.0.0.1:8765/mcp")).not.toThrow();
-        expect(() => urlGuard("file:///etc/passwd")).toThrow("Server URL must be http or https");
-        expect(() => urlGuard("not a url")).toThrow("Invalid server URL");
+        // the save-time guard is scheme-only and resolver-free
+        await save("http://127.0.0.1:8765/mcp");
     });
 
     it("caps and names are enforced on insert only", async () => {
@@ -386,7 +377,7 @@ describe("tool lists", () => {
                 },
             ]),
         );
-        await saveMcpServerWith(u, id, "S", "https://s.test/mcp", "", false, `[{"name":"search","access":"read","enabled":false}]`, httpsOk);
+        await saveMcpServer(u, id, "S", "https://s.test/mcp", "", false, `[{"name":"search","access":"read","enabled":false}]`);
         const [tool] = (await mcpSecrets(u, id))!.tools;
         expect(tool.description).toBe("full text search");
         expect(tool.params![0].name).toBe("q");
@@ -398,7 +389,7 @@ describe("tool lists", () => {
     it("build user catalog shapes each chip", async () => {
         const u = await testUser();
         await seedUser(u); // the saturn row must stay out of the toolbox
-        const m = await saveMcpServerWith(u, null, "Notion", "https://n.test/mcp", "", false, "[]", httpsOk);
+        const m = await saveMcpServer(u, null, "Notion", "https://n.test/mcp", "", false, "[]");
         const skill = await saveEntry(u, "skill", null, "Tone", "", "");
         const memory = await saveEntry(u, "memory", null, "Notes", "", "");
         const v = await saveVariable(u, null, "Key", "v", false, true);
@@ -438,17 +429,17 @@ describe("mcp oauth", () => {
             return { accessToken: "new-at", refreshToken: "new-rt", expiresAt: null };
         };
 
-        const [token, oauth] = await freshMcpTokenWith(u, (await mcpSecrets(u, id))!, rotate);
+        const [token, oauth] = await freshMcpToken(u, (await mcpSecrets(u, id))!, rotate);
         expect(token).toBe("new-at");
         expect(oauth.refreshToken).toBe("new-rt");
         expect("expiresAt" in oauth).toBe(false);
         const reread = (await mcpSecrets(u, id))!;
         expect([reread.oauth.accessToken, reread.oauth.refreshToken]).toEqual(["new-at", "new-rt"]);
         // no expiry now → not refreshable, and the manual token short-circuits
-        await freshMcpTokenWith(u, reread, never);
+        await freshMcpToken(u, reread, never);
 
         await set(u, Secret.McpToken(id), "manual", false);
-        const [manual] = await freshMcpTokenWith(u, (await mcpSecrets(u, id))!, never);
+        const [manual] = await freshMcpToken(u, (await mcpSecrets(u, id))!, never);
         expect(manual).toBe("manual");
     });
 
@@ -457,7 +448,7 @@ describe("mcp oauth", () => {
         const u = await testUser();
         const id = await mcp(u);
         await writeMcpOauth(u, id, expired());
-        const [token, oauth] = await freshMcpTokenWith(u, (await mcpSecrets(u, id))!, async () => {
+        const [token, oauth] = await freshMcpToken(u, (await mcpSecrets(u, id))!, async () => {
             throw new Error("invalid_grant");
         });
         expect(token).toBeNull();
@@ -480,7 +471,7 @@ describe("mcp oauth", () => {
             { ...base, expiresAt: undefined },
         ]) {
             await writeMcpOauth(u, id, oauth);
-            const [token] = await freshMcpTokenWith(u, (await mcpSecrets(u, id))!, never);
+            const [token] = await freshMcpToken(u, (await mcpSecrets(u, id))!, never);
             expect(token).toBe("at");
         }
     });
@@ -497,7 +488,7 @@ describe("mcp oauth", () => {
             return { accessToken: `at-${calls}`, refreshToken: `rt-${calls}`, expiresAt: Date.now() + 60_000 };
         };
         const entry = (await mcpSecrets(u, id))!;
-        const [a, b] = await Promise.all([freshMcpTokenWith(u, entry, rotate), freshMcpTokenWith(u, entry, rotate)]);
+        const [a, b] = await Promise.all([freshMcpToken(u, entry, rotate), freshMcpToken(u, entry, rotate)]);
         expect(calls).toBe(1);
         expect([a[0], b[0]]).toEqual(["at-1", "at-1"]);
     });
@@ -528,14 +519,14 @@ describe("tenancy and the seeded rows", () => {
     it("user B cannot read, save over, set tools on, or delete user A's entries", async () => {
         const a = await testUser();
         const b = await testUser();
-        const m = await saveMcpServerWith(a, null, "A's", "https://a.test/mcp", "tok-a", false, "[]", httpsOk);
+        const m = await saveMcpServer(a, null, "A's", "https://a.test/mcp", "tok-a", false, "[]");
         const v = await saveVariable(a, null, "A's", "secret-a", false, true);
         const s = await saveEntry(a, "skill", null, "A's", "", "");
 
         expect(await getUserRegistry(b)).toEqual([]);
         expect(await mcpSecrets(b, m)).toBeNull();
         expect(await variableValue(b, v)).toBeNull();
-        await expect(saveMcpServerWith(b, m, "B", "https://b.test/mcp", "tok-b", false, "[]", httpsOk)).rejects.toThrow("Not found");
+        await expect(saveMcpServer(b, m, "B", "https://b.test/mcp", "tok-b", false, "[]")).rejects.toThrow("Not found");
         await expect(saveVariable(b, v, "B", "x", false, false)).rejects.toThrow("Not found");
         await expect(saveEntry(b, "skill", s, "B", "", "")).rejects.toThrow("Not found");
         await expect(setMcpTools(b, m, [])).rejects.toThrow("Not found");

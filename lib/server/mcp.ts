@@ -27,7 +27,7 @@ import type { McpToolParam } from "@/lib/workflow";
 
 /** MCP revision this client speaks; sent as `mcp-protocol-version` and in the
  *  initialize params. Servers negotiate down, so a fixed value is fine. */
-export const PROTOCOL_VERSION = "2025-06-18";
+const PROTOCOL_VERSION = "2025-06-18";
 /** A *total* deadline per logical request, so an MCP server that streams
  *  forever cannot hang a run. It covers every redirect hop of one request. */
 const TIMEOUT_MS = 15_000;
@@ -462,28 +462,12 @@ export async function getAuthServerMeta(serverUrl: string, wwwAuthenticate: stri
     return meta;
 }
 
-/** PRM-only probe for servers that answer discovery anonymously but 401 at
- *  tools/call (e.g. Google's Gmail MCP). No PRM → null (genuinely public
- *  server); deliberately no origin-as-AS fallback so public servers that merely
- *  expose OIDC metadata don't false-positive. */
-export async function probeAuthServerMeta(serverUrl: string): Promise<AuthServerMeta | null> {
-    const prm = await resolveViaPrm(parseServerUrl(serverUrl), "");
-    if (!prm) return null;
-    const meta = await fetchAsMeta(prm.authServer, prm.prmScope);
-    // the server declared itself protected — saving tools that can never be
-    // called would look like a successful connect
-    if (!meta) throw new Error("MCP server advertises OAuth but its authorization server exposes no metadata");
-    return meta;
-}
-
-export type RegisteredClient = { clientId: string; clientSecret: string | null };
-
 /** RFC 7591 dynamic client registration (public client, PKCE only). */
-export async function registerClient(
+async function registerClient(
     registrationEndpoint: string,
     redirectUri: string,
     scope: string | null,
-): Promise<RegisteredClient> {
+): Promise<{ clientId: string; clientSecret: string | null }> {
     const res = await sendGuarded(
         "POST",
         registrationEndpoint,

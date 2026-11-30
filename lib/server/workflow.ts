@@ -105,7 +105,6 @@ export function isWorkflowGraph(g: unknown): g is { nodes: unknown[]; edges: unk
 
 // --- deep validation --------------------------------------------------------
 
-export { STAR_EVENT_KEY };
 const EVENT_PREFIX = "event:";
 const INTEGRATION_PREFIX = "integration:";
 const HTTP_REQUEST_KEY = "integration:http-request";

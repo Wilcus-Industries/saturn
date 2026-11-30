@@ -43,8 +43,6 @@ import {
 } from "@/lib/registry";
 import type { CatalogEntry } from "@/lib/workflow";
 
-export { canCallTool, MAX_MCP_TOOLS, type McpTool } from "@/lib/registry";
-
 // --- caps ---------------------------------------------------------------------
 
 /** Per-kind, per-user backstop — keeps a runaway MCP client from filling the
@@ -67,7 +65,7 @@ const MAX_SKILL_FILE = 1 << 20;
  *  by `store.seedUser` — a kind rather than a special case, because that is what
  *  makes the stored `tools` allowlist, `parseTools`, `canCallTool` and the
  *  settings tri-state apply to them unchanged. */
-export type Kind = RegistryEntryRow["kind"];
+type Kind = RegistryEntryRow["kind"];
 
 /** One registry row as the client is allowed to see it. */
 export type Entry = RegistryEntryRow;
@@ -114,35 +112,17 @@ export type McpSecrets = {
     oauth: McpOauth;
 };
 
-/** The token refresh, injectable so the merge-and-persist logic can be tested
- *  offline. Production passes `refreshViaMcp`. */
-export type RefreshFn = (oauth: McpOauth, resource: string) => Promise<TokenSet>;
-
-/** The save-time URL check, injectable for the same reason. Production passes
- *  `urlGuard`. */
-export type UrlShapeCheck = (raw: string) => void;
-
-/** Production wiring for `RefreshFn`. Which stored field feeds which request
- *  parameter is registry knowledge, so the adapter lives here. */
-export function refreshViaMcp(oauth: McpOauth, resource: string): Promise<TokenSet> {
-    return refreshTokens({
+/** The token refresh. Which stored field feeds which request parameter is
+ *  registry knowledge, so the adapter lives here; `freshMcpToken` takes it as a
+ *  defaulted parameter so the merge-and-persist logic can be tested offline. */
+const refreshViaMcp = (oauth: McpOauth, resource: string): Promise<TokenSet> =>
+    refreshTokens({
         tokenUrl: oauth.tokenUrl ?? "",
         clientId: oauth.clientId ?? "",
         clientSecret: oauth.clientSecret ?? null,
         refreshToken: oauth.refreshToken ?? "",
         resource,
     });
-}
-
-/** Production wiring for `UrlShapeCheck`: the scheme-only policy the MCP client
- *  applies at fetch time. Sync and resolver-free — a save must not block on DNS,
- *  and a self-hosted `http://127.0.0.1:8765/mcp` must store whether or not
- *  anything is listening yet. The hosted DNS guard (`assertPublicUrl`) runs at
- *  every fetch in `mcp.ts`, because a name that was public at save time can
- *  point elsewhere by the time it is called. */
-export function urlGuard(raw: string): void {
-    parseRequestUrl(raw);
-}
 
 // --- helpers ------------------------------------------------------------------
 
@@ -334,16 +314,6 @@ export async function mcpSecrets(userId: string, id: string): Promise<McpSecrets
     };
 }
 
-/**
- * Bearer token for a server-side MCP call: a manual token wins, otherwise the
- * stored OAuth access token, refreshed and persisted when expired. Returns the
- * OAuth set as stored *after* any refresh so a caller never holds a rotated-away
- * refresh token.
- */
-export function freshMcpToken(userId: string, entry: McpSecrets): Promise<[string | null, McpOauth]> {
-    return freshMcpTokenWith(userId, entry, refreshViaMcp);
-}
-
 // Single-flight per (user, entry): two runs refreshing the same set at once would
 // spend the same refresh token twice, and on a rotating server the loser's
 // invalid_grant clears the set the winner just stored (the desktop had this race
@@ -352,11 +322,16 @@ export function freshMcpToken(userId: string, entry: McpSecrets): Promise<[strin
 // inside the flight if that shows up.
 const refreshing = new Map<string, Promise<McpOauth>>();
 
-/** `freshMcpToken` with the refresh call injected — tests only. */
-export async function freshMcpTokenWith(
+/**
+ * Bearer token for a server-side MCP call: a manual token wins, otherwise the
+ * stored OAuth access token, refreshed and persisted when expired. Returns the
+ * OAuth set as stored *after* any refresh so a caller never holds a rotated-away
+ * refresh token. `refresh` is replaced only by tests.
+ */
+export async function freshMcpToken(
     userId: string,
     entry: McpSecrets,
-    refresh: RefreshFn,
+    refresh = refreshViaMcp,
 ): Promise<[string | null, McpOauth]> {
     let oauth = { ...entry.oauth };
     if (entry.authToken !== null) return [entry.authToken, oauth];
@@ -504,7 +479,7 @@ export function mergeTools(existing: McpTool[], discovered: DiscoveredTool[]): M
 // --- writes -------------------------------------------------------------------
 
 /** Port of `saveMcpServer`. Returns the entry id. */
-export function saveMcpServer(
+export async function saveMcpServer(
     userId: string,
     id: string | null,
     name: string,
@@ -512,25 +487,17 @@ export function saveMcpServer(
     authToken: string,
     clearToken: boolean,
     toolsJson: string,
-): Promise<string> {
-    return saveMcpServerWith(userId, id, name, serverUrl, authToken, clearToken, toolsJson, urlGuard);
-}
-
-/** `saveMcpServer` with the URL guard injected — tests only. */
-export async function saveMcpServerWith(
-    userId: string,
-    id: string | null,
-    name: string,
-    serverUrl: string,
-    authToken: string,
-    clearToken: boolean,
-    toolsJson: string,
-    guard: UrlShapeCheck,
 ): Promise<string> {
     const existingId = optionalId(id);
     name = requiredName(name);
     serverUrl = serverUrl.trim();
-    guard(serverUrl);
+    // The scheme-only policy the MCP client applies at fetch time. Sync and
+    // resolver-free — a save must not block on DNS, and a self-hosted
+    // `http://127.0.0.1:8765/mcp` must store whether or not anything is listening
+    // yet. The hosted DNS guard (`assertPublicUrl`) runs at every fetch in
+    // `mcp.ts`, because a name that was public at save time can point elsewhere
+    // by the time it is called.
+    parseRequestUrl(serverUrl);
     authToken = authToken.trim();
     if (authToken.length > MAX_TOKEN) throw new Error("Token too long");
     const tools = parseTools(toolsJson);

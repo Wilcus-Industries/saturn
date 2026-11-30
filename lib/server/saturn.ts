@@ -509,7 +509,7 @@ async function compact(userId: string, sessionId: string, apiKey: string, model:
     const result = await chatComplete(apiKey, {
         model,
         system: COMPACT_SYSTEM,
-        messages: [{ role: "user", content: cut(blob, MAX_COMPACT_INPUT) }],
+        messages: [{ role: "user", content: blob.slice(0, MAX_COMPACT_INPUT) }],
         tools: [],
         outputImage: false,
         reasoning: null,
@@ -875,7 +875,8 @@ export async function dispatch(
                 if (!node || typeof node !== "object") continue;
                 const type = (node as { type?: unknown }).type;
                 (node as Part).label =
-                    (typeof type === "string" && keys.get(type)?.label) || "(unknown — deleted or invalid type)";
+                    (typeof type === "string" ? keys.get(type)?.label : undefined) ??
+                    "(unknown — deleted or invalid type)";
             }
             return JSON.stringify(wf);
         }
@@ -984,9 +985,11 @@ export async function dispatch(
         case "run_workflow": {
             const id = uuidArg("id");
             const wf = await mustFind(id);
-            // The signal is the chat's — stopping the turn stops the run it
-            // started. The console comes back off the persisted row below.
-            await executeRun(userId, wf, "manual", null, null, signal);
+            // Quiet: nothing is streaming this run to a page (the Rust's `None`
+            // app handle), and the console comes back off the persisted row
+            // below. The signal is the chat's — stopping the turn stops the run
+            // it started.
+            await executeRun(userId, wf, "manual", null, null, signal, true);
             const [run] = await listRuns(userId, id, 1);
             if (!run) throw new Error("the run left no history row");
             return JSON.stringify({ status: run.status, error: run.error, log: run.log });
@@ -1185,7 +1188,7 @@ export async function runTurn(
         // EVERY call id must get a `tool` reply — a missing one makes the next
         // turn a 400, so over-budget calls are answered, not skipped
         for (const [i, call] of calls.entries()) {
-            emit("ts", JSON.stringify({ id: call.id, name: call.name, args: cut(call.arguments, MAX_TOOL_ARGS_FRAME) }));
+            emit("ts", JSON.stringify({ id: call.id, name: call.name, args: call.arguments.slice(0, MAX_TOOL_ARGS_FRAME) }));
             let ok = false;
             let body: string;
             if (i >= MAX_TOOL_CALLS_PER_TURN) body = "tool-call budget exceeded this turn";
@@ -1202,15 +1205,15 @@ export async function runTurn(
                     }
                 }
             }
-            wire.push({ role: "tool", tool_call_id: call.id, content: cut(body, MAX_TOOL_RESULT) });
-            emit("te", JSON.stringify({ id: call.id, ok, result: cut(body, MAX_TOOL_RESULT_FRAME) }));
+            wire.push({ role: "tool", tool_call_id: call.id, content: body.slice(0, MAX_TOOL_RESULT) });
+            emit("te", JSON.stringify({ id: call.id, ok, result: body.slice(0, MAX_TOOL_RESULT_FRAME) }));
             parts.push({
                 kind: "tool",
                 id: call.id,
                 name: call.name,
-                args: cut(call.arguments, MAX_TOOL_ARGS_FRAME),
+                args: call.arguments.slice(0, MAX_TOOL_ARGS_FRAME),
                 status: ok ? "ok" : "err",
-                result: cut(body, MAX_TOOL_RESULT_FRAME),
+                result: body.slice(0, MAX_TOOL_RESULT_FRAME),
             });
         }
         if (signal?.aborted) break;
@@ -1263,8 +1266,6 @@ export function grow(parts: Part[], kind: string, text: string): void {
     if (last && last.kind === kind) last.text = `${typeof last.text === "string" ? last.text : ""}${text}`;
     else parts.push({ kind, text });
 }
-
-const cut = (s: string, max: number) => s.slice(0, max);
 
 /** Tool arguments arrive as a model-written JSON string. Anything that is not a
  *  plain object is a model error, reported back as a failed tool result.

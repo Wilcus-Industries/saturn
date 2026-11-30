@@ -6,7 +6,7 @@ import type { Request, Turn } from "@/lib/server/agent";
 import { subscribe } from "@/lib/server/bus";
 import { db } from "@/lib/server/db";
 import { env } from "@/lib/server/env";
-import { saveEntry, saveMcpServerWith, saveVariable } from "@/lib/server/registry";
+import { saveEntry, saveMcpServer, saveVariable } from "@/lib/server/registry";
 import {
     executeAgentTurn,
     executeRun,
@@ -198,6 +198,22 @@ describe("executeRun", () => {
         expect(events.at(-1)![0]).toBe("run-finished");
     });
 
+    /** The `run_workflow` tool's run (the Rust's `app: None`): persisted, but
+     *  silent — a "manual" run-finished would end the designer's own test run. */
+    it("a quiet run persists its log and emits nothing", async () => {
+        const u = await testUser();
+        const events: string[] = [];
+        const off = subscribe(u, (name) => events.push(name));
+        const wf = await createWorkflow(u, "quiet", {
+            nodes: [node("s", "schedule"), node("p", "print", { message: "hi" })],
+            edges: [flow("e1", "s", "out", "p", "in")],
+        });
+        await executeRun(u, wf, "manual", null, null, null, true);
+        off();
+        expect(events).toEqual([]);
+        expect(texts((await latestRun(u, wf.id))!.log)).toContain("hi");
+    });
+
     /** A graph must reach the agent and registry modules through the
      *  interpreter's effects, not by calling them directly. Stops at the last
      *  deterministic step before a socket: the missing OpenRouter key. */
@@ -280,17 +296,12 @@ describe("executeTool", () => {
         await expect(executeTool(u, true, memoryId, "memory_nope", "{}")).rejects.toThrow("unknown memory operation");
         expect(await executeTool(u, true, memoryId, "memory_search", '{"query":"x"}')).toBe("[]");
 
-        // saved past the save-time URL guard through the injected seam, so the
-        // fetch-time scheme check is what refuses it — no resolver, no socket
-        const mcpId = await saveMcpServerWith(
-            u,
-            null,
-            "internal",
-            "ws://example.com/mcp",
-            "",
-            false,
-            '[{"name":"read","access":"read","enabled":true}]',
-            () => {},
+        // stored past the save-time URL guard, so the fetch-time scheme check is
+        // what refuses it — no resolver, no socket
+        const mcpId = await saveMcpServer(u, null, "internal", "https://example.com/mcp", "", false, '[{"name":"read","access":"read","enabled":true}]');
+        await db.query(
+            `update registry_entry set config = jsonb_set(config, '{serverUrl}', '"ws://example.com/mcp"') where user_id = $1 and id = $2`,
+            [u, mcpId],
         );
         await expect(executeTool(u, false, mcpId, "read", "{}")).rejects.toThrow("Server URL must be http or https");
         // and the pre-flight checks that never reach the client at all
@@ -312,16 +323,7 @@ describe("executeTool", () => {
         env.selfHosted = true;
         const port = await serve((_req, res) => res.writeHead(401, { "www-authenticate": "Bearer" }).end());
         const u = await testUser();
-        const mcpId = await saveMcpServerWith(
-            u,
-            null,
-            "locked",
-            `http://127.0.0.1:${port}/mcp`,
-            "",
-            false,
-            '[{"name":"read","access":"read","enabled":true}]',
-            () => {},
-        );
+        const mcpId = await saveMcpServer(u, null, "locked", `http://127.0.0.1:${port}/mcp`, "", false, '[{"name":"read","access":"read","enabled":true}]');
         await expect(executeTool(u, false, mcpId, "read", "")).rejects.toThrow(
             "authorization required — connect the server in settings",
         );

@@ -24,9 +24,9 @@
 import { ALL_TOOLS, MAX_GRANTED_SKILLS, MAX_GRANTED_TOOLS } from "@/lib/agent";
 import { cronMatches } from "@/lib/cron";
 import type { ConsoleLine } from "@/lib/ipc";
-import { UUID_RE } from "@/lib/registry";
+import { canCallTool, UUID_RE } from "@/lib/registry";
 import { describeImage, type Request, type Turn } from "@/lib/server/agent";
-import { emit } from "@/lib/server/bus";
+import { emit as busEmit } from "@/lib/server/bus";
 import { db } from "@/lib/server/db";
 import { samplePayload } from "@/lib/server/events";
 import { execute } from "@/lib/server/integrations";
@@ -37,7 +37,6 @@ import { chatComplete, type ToolSpec } from "@/lib/server/openrouter";
 import { OPENROUTER, resolve, validModelId } from "@/lib/server/providers";
 import {
     buildUserCatalog,
-    canCallTool,
     type Entry,
     freshMcpToken,
     getUserRegistry,
@@ -88,24 +87,14 @@ const MAX_IMAGE_DATA_URL = 4_194_304;
 // --- the effects -------------------------------------------------------------
 
 /**
- * The user's OpenRouter key. BYOK only: there is no platform key, no credits
- * ledger and no fallback — a missing key is a user-facing error at the point of
- * use, exactly where `getOpenrouterKey` returned null.
- *
- * Only OpenRouter's key, and nothing reaches it except through `modelKey`:
- * chat routes by slug (`providers.ts`) and memory search is a local full-text
- * index with no key at all, so a turn on a local provider never needs one.
- */
-export function openrouterKey(userId: string): Promise<string | null> {
-    return get(userId, Secret.OpenRouterKey);
-}
-
-/**
  * The bearer for one chat call, chosen by the model slug. Claude Code binds to
  * loopback and refuses to start off-loopback without a key of its own, so there
- * is nothing to authenticate and any string does; OpenRouter is BYOK and a
- * missing key is a user-facing error here, at the point of use. `resolve`
- * throws for a Claude Code slug on a server that is not self-hosted.
+ * is nothing to authenticate and any string does; OpenRouter is BYOK — no
+ * platform key, no credits ledger, no fallback — and a missing key is a
+ * user-facing error here, at the point of use. This is the only read of the
+ * OpenRouter key: memory search is a local full-text index with no key at all,
+ * so a turn on a local provider never needs one. `resolve` throws for a Claude
+ * Code slug on a server that is not self-hosted.
  *
  * That error names the *model*, not OpenRouter, because the slug is what chose
  * the provider: nothing is wrong with the install, the user picked a model from
@@ -113,7 +102,7 @@ export function openrouterKey(userId: string): Promise<string | null> {
  */
 export async function modelKey(userId: string, model: string): Promise<string> {
     if (resolve(model)[0].id !== OPENROUTER.id) return "saturn";
-    const key = await openrouterKey(userId);
+    const key = await get(userId, Secret.OpenRouterKey);
     if (key === null) throw new Error("no connected provider for this model: connect one in settings");
     return key;
 }
@@ -294,6 +283,13 @@ async function agentTurn(userId: string, rows: Entry[], req: Request): Promise<T
  * and passes null. Cooperative, as the flag was: an in-flight request finishes
  * before the walk unwinds with "run stopped".
  *
+ * `quiet`: the Rust's `app: None` — no event at all (`run-log`, `run-value`,
+ * `run-finished`, `saturn-delta`/`saturn-done`, `data-changed`). The
+ * `run_workflow` tool passes it: its run is "manual", and the designer's own
+ * test run listens for exactly that trigger, so a chat-started run would
+ * otherwise end the designer's run early. The chat reads the console back off
+ * the persisted row instead.
+ *
  * Throws (before any `run-finished`) only when the graph is malformed or the
  * run row cannot be written.
  */
@@ -304,7 +300,9 @@ export async function executeRun(
     entryNodeIds: string[] | null,
     eventPayloads: Map<string, string> | null,
     signal: AbortSignal | null,
+    quiet = false,
 ): Promise<string> {
+    const emit: typeof busEmit = quiet ? () => {} : busEmit;
     // ponytail: `isWorkflowGraph` is the save-time gate, stricter than the
     // serde shape the Rust walked (it also wants x/y and no dangling edges);
     // every stored graph passed it, so they agree on real rows. Swap in
@@ -326,7 +324,7 @@ export async function executeRun(
     const runId = await insertRun(userId, wf.id, trigger);
     // a run that nobody asked for has just appeared in the history — nudge any
     // open page. Manual runs already have a caller that will refetch.
-    dataChanged(userId, trigger);
+    if (!quiet) dataChanged(userId, trigger);
 
     // One registry read per run feeds both the chip overlay (so an `mcp:…` node
     // renders as itself rather than "(deleted)") and every agent turn's grant
@@ -466,7 +464,7 @@ export async function executeRun(
     const error = crashed ? "run failed" : lastError;
     await finishRun(userId, runId, status, error, log);
     emit(userId, "run-finished", { runId, trigger, status, error });
-    dataChanged(userId, trigger);
+    if (!quiet) dataChanged(userId, trigger);
     return runId;
 }
 
@@ -481,7 +479,7 @@ export async function executeRun(
  * this too would make every page refetch twice.
  */
 function dataChanged(userId: string, trigger: RunTrigger): void {
-    if (trigger !== "manual") emit(userId, "data-changed", null);
+    if (trigger !== "manual") busEmit(userId, "data-changed", null);
 }
 
 // --- the tick ----------------------------------------------------------------
