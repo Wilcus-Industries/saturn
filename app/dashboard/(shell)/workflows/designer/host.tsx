@@ -30,7 +30,7 @@ export default function DesignerHost({ hidden }: { hidden: boolean }) {
         if (!UUID_RE.test(id)) throw new Error("no such workflow");
         // user-registered mcp servers/skills/memory/variables join the static
         // catalog as nodes; everything the page needs rides one fan-out
-        const [workflow, registry, sessions, models, githubLinked] = await Promise.all([
+        const [workflow, registry, sessions, models, githubLinked, server] = await Promise.all([
             call<Workflow>("get_workflow", { id }),
             call<RegistryEntryRow[]>("list_registry"),
             // chats are not registry rows but they are catalog entries — the
@@ -40,8 +40,11 @@ export default function DesignerHost({ hidden }: { hidden: boolean }) {
             // toolbox hints at settings), an entry with no models = fetch failed
             call<ProviderModels[]>("list_models"),
             call<boolean>("has_github_pat"),
+            // a hosted server has no local model providers — the toolbox must
+            // not tell the user to start one
+            call<{ selfHosted: boolean }>("server_info"),
         ]);
-        return { workflow, registry, sessions, models, githubLinked };
+        return { workflow, registry, sessions, models, githubLinked, selfHosted: server.selfHosted };
     }, [id]);
 
     // live:false — a background cron run firing `data-changed` would hand the
@@ -93,6 +96,7 @@ export default function DesignerHost({ hidden }: { hidden: boolean }) {
                         }))}
                     models={data.models}
                     githubLinked={data.githubLinked}
+                    selfHosted={data.selfHosted}
                     onRegistryChange={reload}
                 />
             )}

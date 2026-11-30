@@ -6,10 +6,16 @@ File guides Claude Code (claude.ai/code) working with code in this repo.
 
 > **Keep this current:** a change altering anything documented here or in `docs/` (routes, commands, schema, conventions, invariants) → update the matching section or doc in the same change. Detail lives in `docs/`; this file stays an index plus the things that must hold everywhere.
 
-Saturn is a **single-user native macOS desktop app**: a Tauri shell with a Rust
-backend and a statically-exported Next.js frontend. There is no server, no
-account, no tenant. Everything runs on one machine against one SQLite file and
-the login Keychain.
+Saturn is a **multi-user web app**: one long-lived Next.js 16 server (App
+Router, `next start`) with better-auth for sign-in and Postgres for data. The
+pages are client components that talk to the server through one RPC route and
+one event stream; the server side is `lib/server/*.ts`. Each account sees only
+its own workflows, registry, chats and secrets. An operator can also run it
+**self-hosted** for one trusted owner (`SATURN_SELF_HOSTED=1`), which unlocks the
+shell tool and local model providers and closes sign-up behind the first account.
+
+It was a single-user Tauri desktop app (Rust backend) until the 2026-11-30 port;
+`docs/open-decisions.md` keeps that history, marked where the port superseded it.
 
 ## Docs
 
@@ -17,156 +23,202 @@ Subsystem detail lives in `docs/` — read the one your task touches, not all of
 
 | file | covers |
 |---|---|
-| `docs/ui.md` | routes, the dashboard shell, the Saturn Agent chat, the IPC seam (`lib/ipc.tsx`), static-export constraints |
+| `docs/ui.md` | routes, sign-in, the dashboard shell, the Saturn Agent chat, the client seam (`lib/ipc.tsx`) |
 | `docs/designer.md` | designer canvas: gestures, toolbox, popovers, validation surfacing, the docked agent panel, `geometry.ts` |
 | `docs/nodes.md` | node catalog (`catalog.json` / `lib/workflow.ts`) + the `agent` and `saturn-agent` nodes, grants, memory tools |
-| `docs/workflows.md` | SQLite schema, the run pipeline, the cron scheduler, the interpreter and its golden fixtures |
-| `docs/registry.md` | `registry_entry` — MCP servers, skills, memory stores, variables, and Saturn's own builtin tools; secrets and the Keychain |
-| `docs/integrations.md` | outbound senders (Discord/Telegram/HTTP) + inbound event transports (Gateway, Telegram poller, GitHub poller) |
-| `docs/open-decisions.md` | decisions taken, deliberate divergences from the TypeScript, and deferred work. **Read before "fixing" anything that looks wrong.** |
+| `docs/workflows.md` | Postgres schema, the run pipeline, the cron scheduler, the interpreter and its golden fixtures |
+| `docs/registry.md` | `registry_entry` — MCP servers, skills, memory stores, variables, and Saturn's own builtin tools; the `secret` table |
+| `docs/integrations.md` | outbound senders (Discord/Telegram/HTTP) + inbound events (Discord Gateway, Telegram poller, GitHub poller, webhook route) |
+| `docs/open-decisions.md` | decisions taken, deliberate divergences, and deferred work. **Read before "fixing" anything that looks wrong.** |
 
 ## Commands
 
-- `npm run dev` — `tauri dev`: Next dev server on :3000 plus the Rust backend, with all four background loops live
-- `npm run build` — `next build`, static-exported to `out/` (what Tauri embeds). Not a full app build
+- `npm run db:migrate` — applies `db/schema.sql` (idempotent) to `DATABASE_URL`, else the one in `.env.local`. Run it after pulling a schema change
+- `npm run dev` — `next dev` on :3000, with all four background loops live (`instrumentation.ts`). One `next dev` per checkout: a second is refused
+- `npm run build` / `npm start` — `next build`, then `next start`: the production server. The build starts no loop and opens no database connection (`env.ts` getters, `instrumentation.ts`)
+- `npm test` — `vitest run`: 24 files, 324 tests, including the 49 golden interpreter fixtures and the 30 validator cases in `fixtures/validation.json`. **The only test suite.** It migrates and uses `saturn_test`, never the dev database (`vitest.config.ts` pins the env)
 - `npm run lint` — regenerates-and-compares `catalog.json`, then ESLint. **`catalog.json` is generated** from `lib/integrations.ts`; edit a descriptor there and run `node scripts/gen-catalog.mjs` or the check fails
-- `npx tauri build` — the real build: `Saturn.app` + a `.dmg` under `src-tauri/target/release/bundle/`. Unsigned and un-notarized (`docs/open-decisions.md` §3.11)
-- `cd src-tauri && cargo test` — 160 tests, including the 49 golden interpreter fixtures and the 30 validator cases in `fixtures/validation.json`. **The only test suite** — there is none for TypeScript
-- `npx tsc --noEmit` — the frontend's only check beyond ESLint
+- `npx tsc --noEmit -p .` — the type check. `call()` is untyped, so a renamed command still compiles: grep `lib/server/commands.ts`
 
-**No environment variables.** Nothing in `app/`, `lib/` or `src-tauri/` reads
-one. Secrets live in the Keychain, reached only through `src-tauri/src/secrets.rs`.
-A root `.env.local` may still exist from the hosted product; it is dead.
+## Environment
 
-**No hosted deployment.** The Pi, Neon, Cloudflare Tunnel, Stripe, the GitHub App
-and Google OAuth were decommissioned in the desktop pivot, along with better-auth,
-Postgres, the marketing site, the billing UI and the hosted `/mcp` server.
+Every variable is listed, with its meaning, in `.env.example`; copy it to
+`.env.local` for development.
+
+| variable | required | read by |
+|---|---|---|
+| `DATABASE_URL` | yes | `lib/server/env.ts` (and `scripts/migrate.mjs`) |
+| `SATURN_SECRET_KEY` | yes — 32 bytes, hex or base64 | `lib/server/env.ts` → `secrets.ts` |
+| `BETTER_AUTH_SECRET` | yes | better-auth itself |
+| `BETTER_AUTH_URL` | yes — the public origin | better-auth itself, and `env.baseUrl` |
+| `SATURN_SELF_HOSTED` | no — `1` enables | `lib/server/env.ts` |
+| `GOOGLE_CLIENT_ID` / `_SECRET`, `GITHUB_CLIENT_ID` / `_SECRET` | no — a provider appears when both are set | `lib/auth.ts` |
+
+**Only `lib/server/env.ts` and `lib/auth.ts` read `process.env`.** The framework's
+own variables are the exception and stay where Next needs them (`NODE_ENV` in
+`next.config.ts`, `NEXT_RUNTIME` in `instrumentation.ts`, `NEXT_PHASE` inside
+`env.ts`). `env`'s required values are getters checked at first use, so `next
+build` imports server modules without any of them.
+
+Local Postgres 16: `postgres://saturn:saturn@127.0.0.1:5432/saturn` (dev) and
+`…/saturn_test` (tests). If a connection is refused, `pg_ctlcluster 16 main start`.
 
 ## Stack
 
-Tauri 2 (macOS only) + Rust 2021. Next.js 16 App Router under `output: "export"`,
-React 19, Tailwind CSS 4 (no config file — theme and keyframes live in
-`app/globals.css`), TypeScript. Fonts are Geist + Geist Mono, downloaded at build
-time by `next/font` and emitted into the export, which is what lets them load
-under a `default-src 'self'` CSP. The Saturn Agent transcript renders through
+Next.js 16 App Router on Node (no `output: "export"`, no serverless), React 19,
+Tailwind CSS 4 (no config file — theme and keyframes live in `app/globals.css`),
+TypeScript. better-auth (email + password; Google / GitHub when configured) over
+the same `pg` Pool everything else uses. Postgres through `pg`, raw SQL, no ORM;
+the schema is one idempotent file, `db/schema.sql`. vitest for tests. Fonts are
+Geist + Geist Mono through `next/font`, self-hosted from the build, so they load
+under `default-src 'self'`. The Saturn Agent transcript renders through
 assistant-ui's unstyled primitives over `agentChatStore.ts` (`docs/ui.md`).
 
-Rust side: `rusqlite` (bundled SQLite, FTS5 compiled in — which is what memory
-search runs on), `keyring` (apple-native) for secrets, `reqwest` (rustls, blocking **and** async),
-`tokio-tungstenite` for the one WebSocket, `serde_json` throughout. Every
-dependency in `src-tauri/Cargo.toml` carries a comment saying why it is there;
-that file is the reference, not this list.
-
-The CSP lives in `src-tauri/tauri.conf.json` (`app.security.csp`) — the only
-layer that still sees a request. `next.config.ts` explains what was removed with
-the HTTP server and why.
+No HTTP client, no cron package, no WebSocket package, no crypto package: global
+`fetch` with `redirect: "manual"`, `lib/cron.ts`, Node's built-in `WebSocket`,
+`node:crypto`. The security headers and CSP live in `next.config.ts`.
 
 ## Architecture map
 
-**The graph is the product.** A workflow is a node graph (`graph` json on the
-`workflow` row) authored in the designer canvas and executed by one
-interpreter (`src-tauri/src/interpreter.rs`) that is pure graph-walking with
-every side effect passed in as a parameter. That seam is what makes the port
-checkable: `fixtures/expected/` drives the same walk with deterministic stubs.
+**The graph is the product.** A workflow is a node graph (`graph` jsonb on the
+`workflow` row) authored in the designer canvas and executed by one interpreter
+(`lib/server/interpreter.ts`) that is pure graph-walking with every side effect
+passed in as an `Effects` parameter. That seam is what makes it checkable:
+`lib/server/interpreter.fixtures.test.ts` drives the same walk against
+`fixtures/expected/` with deterministic stubs.
+
+**The browser talks to the server in two shapes.** `call(cmd, args)` in
+`lib/ipc.tsx` is `POST /api/rpc/<cmd>` (`app/api/rpc/[cmd]/route.ts`), which
+authenticates, checks the origin, and dispatches into one map,
+`lib/server/commands.ts`. `onEvent(name, fn)` listens on one shared
+`EventSource` on `/api/events`, fed per user by `lib/server/bus.ts`. Command
+names, argument names and returned JSON are the desktop's Tauri commands
+unchanged, which is why the pages barely moved.
 
 **Runs start in four ways.** A manual test run from the designer (`test_run`),
-the per-minute cron scheduler (`runner::start_scheduler`), an inbound event from
-one of the three transports, or nothing at all. Events funnel through
-`events::ingest_event`, which validates the delivery, claims the workflow, and
-runs it inline.
+the per-minute cron scheduler (`runner.startScheduler`), an inbound event — one
+of the three transports, or `POST /api/hooks/<workflowId>/<secret>` — or nothing
+at all. Events funnel through `events.ingestEvent`, which validates the
+delivery, claims the workflow, and runs it as the workflow's owner.
 
-**What nodes exist** comes from `catalog.json` — read by TypeScript with
-`import` and by Rust with `include_str!`, so the two runtimes cannot drift —
-merged with the user's own registry entries (`lib/registry.ts` `buildUserCatalog`)
-and one chip per Saturn Agent chat (`saturn::session_catalog`) into one `byKey`
-map threaded through designer and interpreter alike.
+**The background belongs to the process.** `instrumentation.ts` starts
+`lib/server/background.ts` once per server: the scheduler, the Discord Gateway,
+the Telegram poller and the GitHub poller. Each serves **every** user from one
+loop — the scheduler scans every user's workflows, a transport holds one
+connection per distinct bot token across all users.
 
-**Saturn Agent is the front door.** The window opens at `/dashboard/agent/`, and
-the same chat docks beside the designer canvas. `src-tauri/src/saturn.rs` owns
-all of it — the persisted sessions, the 18-tool surface it drives Saturn's own
-data with, and the turn loop that streams over `saturn-delta` / `saturn-done`.
-Every tool wraps a `store`/`registry`/`workflow`/`runner` entry point that
-already exists; the same loop runs behind the `saturn-agent` canvas node. It is
-a general assistant, not only a graph author: `call_mcp_tool` routes to
-`runner::execute_mcp_tool` and `run_command` to `bash.rs`, so the chat can act
-through the user's MCP servers and their shell directly instead of authoring a
-workflow to call a tool once. **That surface is itself a registry entry** — one
-row of `kind = "saturn"`, so every builtin gets the settings tri-state
-(off / read / read+write) for free and `run_command` can ship off
-(`docs/registry.md`). There is deliberately no `read_file` / `write_file`:
-`run_command` with `cat`, `sed` and a heredoc already is one, and a shell is the
-tool surface that measures best in practice (mini-swe-agent). Each chat picks a
-**working directory** from its composer — where the shell starts, the tree the
-model is told to work in, and the directory whose `CLAUDE.md` / `AGENTS.md` are
-loaded into the system prompt every turn.
+**What nodes exist** comes from `catalog.json` — imported by the client-safe
+`lib/workflow.ts` and by the server alike — merged with the user's own registry
+entries (`lib/registry.ts` `buildUserCatalog`) and one chip per Saturn Agent
+chat (`saturn.sessionCatalog`) into one `byKey` map (`workflow.byKey`) threaded
+through designer and interpreter alike.
 
-**The frontend is a client.** Every page is `"use client"`, fetches through
-`call()` in `lib/ipc.tsx` (Tauri IPC), and refetches on the app-wide
-`data-changed` event that Rust emits after background mutations. There are no
-server components, no server actions and no API routes.
+**Saturn Agent is the front door.** `/` opens `/dashboard/agent`, and the same
+chat docks beside the designer canvas. `lib/server/saturn.ts` owns all of it —
+the persisted sessions, the builtin tool surface it drives Saturn's own data
+with (17 tools hosted, 18 self-hosted), and the turn loop that streams over
+`saturn-delta` / `saturn-done`. Every tool wraps a `store`/`registry`/`workflow`/
+`runner` entry point that already exists; the same loop runs behind the
+`saturn-agent` canvas node. It is a general assistant, not only a graph author:
+`call_mcp_tool` routes to `runner.executeMcpTool`, and — self-hosted only —
+`run_command` to `bash.ts`. **That surface is itself a registry entry** — one
+row of `kind = "saturn"` per user, so every builtin gets the settings tri-state
+(off / read / read+write) for free (`docs/registry.md`).
+
+**The frontend is a client.** Every dashboard page is `"use client"`, fetches
+through `call()`, and refetches on `data-changed`, which the server emits after
+mutations nobody is awaiting (a background run, a Saturn turn). The only server
+components are `app/login/page.tsx` (session check, provider list) and the `/`
+redirect; there are no server actions.
 
 ## Invariants
 
 Things that break non-locally when violated. Reasoning lives in the linked doc
 or in the named module's header comment.
 
-**Process model**
+**Process model** (`docs/open-decisions.md` §4.6)
 
-- **One process, one connection, one writer.** `tauri-plugin-single-instance` is the first plugin registered, deliberately — a second launch focuses the window instead of opening a second process against the same `saturn.db`. `Store` is one `rusqlite::Connection` behind a `Mutex`; hold the guard for as short a span as possible, and never across a network call.
-- **Blocking reqwest clients must never be built on a tokio worker.** The interpreter is synchronous and each run owns a plain `std::thread`. `http.rs`, `integrations.rs`, `mcp.rs`, `providers::probe` and `openrouter::chat_complete` all depend on this; `#[tauri::command(async)]` hands the body to a runtime thread, so those commands spawn a std thread and join it.
-- **SQLite, the Keychain and `ingest_event` are blocking** — `spawn_blocking`, always. `ingest_event` runs a whole workflow inline; it must never sit on a socket path or a runtime worker.
-- Background loops belong to the app process, not the window. Closing the window hides it (`on_window_event` → `prevent_close` + `hide`); only tray-Quit exits.
+- **One long-lived Node process, one instance.** In-process state is relied on, not incidental — the event bus, the OAuth pending map, turn claims, cancel signals, the background loops and the rest that §4.6 lists; a second instance would miss events and double-poll Telegram (409s) and Discord. Never serverless, never two replicas. State that both the loops and the route handlers touch lives on `globalThis`, so HMR and Next's separate bundling of `instrumentation.ts` and the route handlers share one copy.
+- **A delivery is fire-and-forget.** `events.ingestEvent` runs the whole workflow and resolves when it is done: `void ingestEvent(...).catch(...)`, never awaited on a socket, poll or HTTP request path. The webhook route answers 202 before the run starts.
+- **Hold no pool client across a network call.** `db` is one `pg` Pool; take a client (`withTx`) only for a multi-statement write and release it before any fetch.
 
-**Secrets** (`docs/registry.md`)
+**Tenancy** (`docs/open-decisions.md` §4.3)
 
-- **Write-only, everywhere** (MCP `auth_token`, the OAuth set, secret variable values, the OpenRouter key, the GitHub PAT): blank input keeps the stored value, an explicit clear removes it, and no read path returns a secret — only a boolean. `secrets::set` enforces it; `registry::get_user_registry` projects `has_token`/`connected` and never the value.
-- **Nothing outlives its owner.** Every registry delete calls `secrets::delete_entry_secrets`. An orphaned Keychain item is a real leak — the row that gave it meaning is gone.
-- **Graphs and logs only ever carry the `{{var:<uuid>}}` sentinel.** Plaintext substitution happens at exactly two points of consumption: `integrations::execute` and `events::get_event_subscriptions`.
-- **A bot token may only ever appear as `events::fp(token)`.** `EventSubscription` fingerprints it in `Debug` and is deliberately not `Serialize`; `telegram.rs` never formats a `reqwest::Error` (the token rides in the URL path); `gateway.rs`'s connection state holds no token at all.
-- **The shell tool is outside every rule above, and nothing brings it back in.** `run_command` runs a model-written line with the user's own privileges, so `security find-generic-password -s com.wilcus.saturn` from inside it enumerates Saturn's own Keychain items and every rule above is moot for that turn. The seatbelt that used to deny this is gone (`docs/open-decisions.md` §1.7); what replaces it is the grant, not a mechanism. Treat "the tool is off" as the boundary — a change that widens who can turn it on widens this.
+- **Every statement on an app table carries `user_id`** — in the `where` or in the insert. Ids arriving from a client are checked against it, so another user's id reads as "Not found", exactly like an unknown one. The only exceptions are commented on the query: `events.getEventSubscriptions` and `runner.scheduledWorkflows` (one loop serves every user; each row carries its owner, and the run executes as that owner) and `inbound.deliverWebhook` (unauthenticated by design; the secret is the credential).
+- **`registry_entry`'s key is `(user_id, id)`.** The two seeded rows — `saturn.MEMORY_ID` (`…0001`, kind `memory`) and `saturn.TOOLS_ID` (`…0002`, kind `saturn`) — have the same ids for every user, inserted by `store.seedUser` (called once per user per process from `requireUser`). An entry id alone identifies nothing.
+- **A variable sentinel resolves against its owner's variables only.** The cross-user feed resolves each subscription's `{{var:<uuid>}}` against that subscription's user; resolving it against anyone else's would hand out their secret.
+- Every app table cascades from `"user"(id)`: deleting an account deletes everything it owned, secrets included.
 
-**The shell** (`docs/open-decisions.md` §1.7)
+**Authentication and the RPC boundary**
 
-- **There is no sandbox, and the grant is the whole boundary.** `run_command` runs as the user and can read and write anything they can. So it ships OFF, and `saturn::POLICY` declares it `Some(false)` — write-capable — which makes `registry::can_call_tool` refuse a "read" grant outright rather than let one look like confinement. `saturn::the_run_command_grant_gates_the_shell` is what fails if the tool becomes reachable at any position but read+write.
-- **Nothing reads the command, and losing the kernel is not a reason to start.** `$(...)`, `eval` and a base64 pipe make a deny-list of `rm`/`sudo` unwinnable — it was rejected when there *was* a sandbox and it is no better now. The command is always an argv element to `/bin/sh -c`, never interpolated into anything.
-- **The working directory belongs to the chat session, not the install.** `saturn_session.cwd` is where `run_command` starts and the tree the model is told to work in; blank means `$HOME`. It is read once per turn in `run_turn` and threaded to both `system_prompt` and `dispatch`, so what the model is told its directory is and where the shell actually starts cannot disagree. There is no global workspace setting; putting one back reintroduces the disagreement.
-- **Anything that claims confinement to the model or the user is a bug.** Three places describe this tool — its spec description, `system_prompt`'s cwd line, and `SATURN_SYSTEM` — plus `builtinToolsCard.tsx` in settings. They must ask the model to stay in the working directory, never state that it is held there. A model told a limit is enforced treats a refusal as a bug and retries around it.
+- **`requireUser()` (`lib/server/session.ts`) is the authority, on every server entry point** — the RPC route, the event stream, the OAuth callback. Everything below it takes `userId`. `proxy.ts` only checks that a session cookie is *present* on `/dashboard/*`, to keep strangers out of the page shells; it is an optimistic gate, never a security check, and does not cover `/api/*` (which answers 401).
+- **The RPC route rejects a cross-origin `Origin`** (403) — the session cookie rides along on a foreign page's POST, so this is the CSRF guard. It compares against `env.baseUrl`, so `BETTER_AUTH_URL` must be the exact public origin.
+- **`args` is untrusted JSON.** Every handler in `commands.ts` reads its fields through the typed checks there (`str`, `optStr`, `bool`, `json`) and every id through the uuid check (`checkId`, or the module's own `UUID_RE` test) before it reaches SQL — Postgres throws on a malformed uuid, and a typo'd id must read as "Invalid id", not as a database error. A handler throws an `Error` whose message is meant for the user; a raw `pg` or `fetch` message must not stand in for a curated one.
+- **A handler is a few lines.** Validation, caps and the `subscriptionsChanged()` wake live on the store/registry functions so no future command or Saturn tool can route around them.
+
+**Secrets** (`docs/registry.md`, `lib/server/secrets.ts`)
+
+- **They live in the `secret` table, sealed with AES-256-GCM under `SATURN_SECRET_KEY`**, with `user_id` and the account name bound in as additional data, so a ciphertext copied onto another row fails to open. The layout and the account names (`Secret`) are a stored-data format; losing or changing the key makes every secret unreadable.
+- **Write-only, everywhere** (MCP `auth_token`, the OAuth set, secret variable values, the OpenRouter key, the GitHub PAT): blank input keeps the stored value, an explicit clear removes it, and no read path returns a secret — only a boolean. `secrets.set` enforces it; `registry.getUserRegistry` projects `has_token`/`connected` and never the value.
+- **Nothing outlives its owner.** `registry.deleteEntry` calls `secrets.deleteEntrySecrets`; deleting the user cascades the rest. An orphaned secret is a real leak — the row that gave it meaning is gone.
+- **Graphs and logs only ever carry the `{{var:<uuid>}}` sentinel.** Plaintext substitution happens at exactly two points of consumption: `integrations.execute` and `events.getEventSubscriptions`.
+- **A bot token may only ever appear as `events.fp(token)`.** Every subscription the feed hands out fingerprints its token under `JSON.stringify` and `console.log`; `telegram.ts` never formats a fetch error or URL (the token rides in the path); `gateway.ts`'s `Conn` holds no token at all; senders render failures through `http.netError`, which echoes neither.
+- **Nothing in `mcp.ts` or `inbound.ts` logs** a token, code, PKCE verifier, webhook secret or payload. The OAuth callback returns to settings with `?connected=<entryId>` or `?connect_error=<message>`, never a token or code in a URL.
+
+**Self-hosted mode** (`docs/open-decisions.md` §4.5)
+
+- **`env.selfHosted` (`SATURN_SELF_HOSTED=1`) means the operator trusts every account with the host machine.** False is the default and must be safe for strangers. It unlocks exactly four things, each gated where it is used: the `run_command` shell tool and the chat's working directory (`saturn.ts`, `bash.ts`), local model providers (`providers.resolve`, `probeClaudeCode`), and private-network egress (`http.assertPublicUrl` becomes a no-op). `server_info` tells the pages, which hide the cwd chip and the Claude Code tile when it is false.
+- **It closes sign-up once one user exists** (`lib/auth.ts`, a `user.create.before` hook): open sign-up plus the shell is remote code execution for strangers. The first account owns the instance.
+- **Hosted, the shell is reachable from no path at all**: absent from the tool surface and from `saturn.mergeTools`, refused by `dispatch`, refused again by `bash.run`; `saturn_cwd` / `saturn_branch` return `""`, `saturn_set_cwd` refuses, and the system prompt says nothing about a shell or a directory. `saturn.test.ts` "a hosted server has no shell" pins it.
+
+**The shell** (`docs/open-decisions.md` §1.7, self-hosted only)
+
+- **There is no sandbox, and the grant is the whole boundary.** `run_command` runs as the server's OS user — it can read the server's environment, `SATURN_SECRET_KEY` and the database credentials included, so every rule under Secrets is moot for that turn. It ships OFF, and `saturn.POLICY` declares it write-capable, which makes `canCallTool` refuse a "read" grant outright rather than let one look like confinement. `saturn.test.ts` "the run_command grant gates the shell" fails if the tool becomes reachable at any position but read+write.
+- **Nothing reads the command.** `$(...)`, `eval` and a base64 pipe make a deny-list of `rm`/`sudo` unwinnable. The command is always an argv element to `/bin/sh -c`, never interpolated into anything.
+- **The working directory belongs to the chat session.** `saturn_session.cwd` (blank = `$HOME`) is where `run_command` starts and the tree the model is told to work in; it is read once per turn in `runTurn` and threaded to both `systemPrompt` and `dispatch`, so they cannot disagree. No global workspace setting.
+- **Anything that claims confinement to the model or the user is a bug.** The tool's spec description, `systemPrompt`'s cwd line, `saturnSystem` and `settings/builtinToolsCard.tsx` must ask the model to stay in the directory, never state that it is held there.
 
 **Model calls**
 
-- **The slug picks the provider, and nothing else does.** `providers::resolve` walks `providers::ALL` and strips the matching prefix exactly once — `claude-code/` runs on the local Claude Code server, `omniroute/` on the local OmniRoute gateway, a bare slug on OpenRouter — and it is called *inside* `openrouter::chat_complete` / `stream_chat`, so the URL, the timeout, the body dialect (`provider.extras` gates OpenRouter's own `reasoning` / `modalities`) and the bearer (`runner::model_key`) cannot disagree with the slug a graph stored. **No key path bypasses it**: `runner::openrouter_key` is reached only through `model_key`, so an install on a local provider needs no OpenRouter key at all — memory search is a local FTS5 index, not an embedding call (`docs/open-decisions.md` §1.6).
-- **A provider's address is `providers::origin`, never a literal.** The two local providers ship a `default_origin` the user can override; the override lives in a process map seeded from the `setting` table at boot (`main.rs` `load_provider_origins`), because `resolve` is called where no `Store` is in scope. Building a URL from `default_origin` directly is how a graph ends up talking to the wrong port.
+- **The slug picks the provider, and nothing else does.** `providers.resolve` strips `claude-code/` exactly once (a bare slug is OpenRouter's) and is called *inside* `openrouter.chatComplete` / `streamChat`, so the URL, timeout and body dialect (`provider.extras`) cannot disagree with the slug a graph stored. Hosted, a `claude-code/` slug throws "not available on this server". `runner.modelKey` is the only key path: OpenRouter's key from `secrets.ts`, a dummy bearer for the loopback Claude Code server. Memory search needs no key at all (a Postgres full-text index).
+- Provider URLs are the `const` rows in `providers.ts`, never user input — which is why model calls skip the egress guard.
 
-**Outbound fetch**
+**Outbound fetch** (`docs/integrations.md`, `lib/server/http.ts`)
 
-- One URL policy, `http::parse_request_url`: **scheme only** (`http`/`https`), shared by the http-request node and `mcp.rs`. localhost, private addresses and plain http are all allowed — an MCP server is often a local CLI (`http://127.0.0.1:8765/mcp`). The egress blocklist is gone with the tenancy (`docs/registry.md`).
-- Every fetch in `mcp.rs` still goes through the single `send_guarded` site. Adding a second fetch site is how the scheme check gets skipped.
-- Redirects are followed **manually** and re-parsed per hop (`http::send`, `mcp::send_guarded`). `reqwest`'s automatic following would chase a 30x off http(s) entirely.
-- Per-provider senders keep untrusted config out of the fetch target — exact-host allowlists (`==`, never `contains`) and strict id/token charset checks, because a Discord channel id and a Telegram bot token are interpolated into the request path.
-- The `http-request` node deliberately reaches the local network (`docs/open-decisions.md` §1.3). That is not a missing guard.
+- **Two layers, both on every hop.** `http.parseRequestUrl` is scheme-only (`http`/`https`). `http.assertPublicUrl` is the hosted egress guard: it resolves DNS and refuses loopback, private, link-local, CGNAT, unique-local and metadata addresses — unless self-hosted. Both run on the first hop and on every redirect, for the http-request node (`http.send`) and for every MCP and OAuth hop.
+- **Every fetch in `mcp.ts` goes through the single `sendGuarded` site.** Adding a second fetch site is how the guard gets skipped.
+- **Redirects are followed manually** (`redirect: "manual"`) and re-checked per hop; fetch's own follower would chase a 30x onto `169.254.169.254` or off http(s).
+- Per-provider senders keep untrusted config out of the fetch target — exact-host allowlists (`===`, never `includes`) and strict id/token charset checks, because a Discord channel id and a Telegram bot token are interpolated into the request path.
+
+**Inbound HTTP** (`lib/server/inbound.ts`)
+
+- **The webhook route is no oracle.** Every verification failure — malformed id, unknown workflow, unprovisioned or wrong secret, inactive workflow, no webhook node — is the same 404; the secret is compared in constant time (a missing secret still pays one compare). It is rate-limited per workflow only *after* the secret verifies, so wrong guesses cannot lock out the real caller.
+- **MCP OAuth pending state is single-use and user-bound.** `finishMcpConnect` deletes the `state` entry before checking it, accepts it only from the user who began the flow and within `PENDING_TTL_MS`, and refuses a token for a server whose URL changed mid-flow. The PKCE verifier and client secret never leave the process.
 
 **Cache coherence**
 
-- **Every workflow or variable mutation must call `events::subscriptions_changed()`** — it drops the cached subscription feed and wakes all three transports. It lives on the `store`/`registry` methods, not the commands, so no future IPC command or tool can forget it. Without it a saved bot token is invisible for up to 60s and a deleted event node keeps delivering.
+- **Every workflow or variable mutation must call `events.subscriptionsChanged()`** — it drops the cached subscription feed and wakes all three transports. It lives on the `store`/`registry` functions, not the commands, so no future RPC command or tool can forget it. Without it a saved bot token is invisible for up to 60s and a deleted event node keeps delivering.
+- **A command's mutation emits no `data-changed`** — its caller awaits it and refetches. Only mutations nobody is awaiting (runs, Saturn turns) emit it.
 
 **Module graph**
 
+- **Nothing under `app/` (outside `app/api/` and the login page) and no client-side `lib/*.ts(x)` may import `lib/server/`** — it would pull `pg` and the secret key toward the browser bundle. Nothing enforces this but review.
+- **Server modules import from the client-safe `lib/agent.ts`, `lib/registry.ts`, `lib/workflow.ts`, `lib/integrations.ts`, `lib/cron.ts`, never re-declare** a constant, type or helper that exists there. That is what stopped the caps and the uuid check from drifting between two languages; a second copy brings the drift back.
 - `lib/integrations.ts` may only `import type` from `lib/workflow.ts` — a value import back cycles at runtime.
 - `catalog.json` is generated, not authored. `npm run lint` fails on drift.
-- `lib/agent.ts` and `lib/registry.ts` are client-safe mirrors of caps enforced in Rust (`agent.rs`, `registry.rs`). Change one, change both.
 
 **Graph validation**
 
-- **`validate_graph` has exactly one implementation** — `workflow::validate_graph_strict`, in Rust — and it builds `by_key` from the database itself (`CATALOG` + `registry::get_user_registry` + `saturn::session_catalog`) instead of taking it as an argument. That is what makes the designer's issues panel, the `save_graph` tool and the run pipeline *unable* to disagree about one graph. A second copy in TypeScript is what this deleted; `fixtures/validation.json` is the frozen oracle it was checked against (`docs/open-decisions.md` §3.9).
+- **`validate_graph` has exactly one implementation** — `workflow.validateGraphStrict` — and `workflow.validateGraph` builds its `byKey` from the database itself (`CATALOG` + `registry.getUserRegistry` + `saturn.sessionCatalog`) instead of taking it as an argument. That is what makes the designer's issues panel, the `save_graph` tool and the run pipeline *unable* to disagree about one graph. `fixtures/validation.json` is the frozen oracle (`docs/open-decisions.md` §3.9).
 
 **Event payloads**
 
-- **Rust owns every event payload shape.** There is no second definition. A designer test run seeds event nodes from `events::sample_payload`, which calls each transport's *production* builder over a canned input. Never write out a payload literal — that is the duplication this closed (`docs/open-decisions.md` §1.4).
+- **The server owns every event payload shape.** There is no second definition. A designer test run seeds event nodes from `events.samplePayload`, which calls each transport's *production* builder (and `inbound.webhookPayload`) over a canned input. Never write out a payload literal (`docs/open-decisions.md` §1.4).
 
 **Interpreter**
 
-- `fixtures/expected/` is the frozen specification. It cannot be regenerated — the TypeScript oracle is deleted. A diff means the Rust is wrong, unless the semantics were deliberately changed, in which case the expected file is hand-edited in the same commit.
-- The graph walk is synchronous and recursive by design; see `interpreter.rs`'s header before making it async.
+- `fixtures/expected/` is the frozen specification. It cannot be regenerated — the TypeScript oracle that produced it is deleted. A diff means the interpreter is wrong, unless the semantics were deliberately changed, in which case the expected file is hand-edited in the same commit.
+- The walk is async but deliberately **sequential**: fan-out branches run one after another in edge order, which is what the fixtures pin. See `interpreter.ts`'s header before adding concurrency.
 
 **Designer rendering** (`docs/designer.md`, `docs/nodes.md`)
 
@@ -174,17 +226,19 @@ or in the named module's header comment.
 - A node box must never carry its frame as a real CSS `border` — ports anchor on the border box and every marker would shift inward. Paint frames with the `nodeFrame.tsx` inset overlay.
 - Resolve node colors through `entryStyles(entry)`, never by indexing `CATEGORY_STYLES` with `entry.category`.
 - `Node` and per-edge paths are memoized and read live state through refs — a new per-render prop on `Node` kills the memo.
-- **The designer is mounted by `(shell)/layout.tsx`, not by its route** — switching nav tabs hides it (`display:none`) so its undo history, viewport, selection, console and panel width survive; its `page.tsx` only writes `?id=` into `openStore.ts` (`docs/open-decisions.md` §2.11). Two things follow and both break silently. Every `window` listener the subtree owns must be gated on the `active` prop — a hidden `canvas.tsx` still `preventDefault`s the space bar, app-wide. And every `delete_workflow` caller must `closeDesigner(id)`, or the hidden editor retries `save_workflow` against a deleted row forever; there are two such sites, `designer/topbar.tsx` and `workflowCard.tsx`.
+- **The designer is mounted by `(shell)/layout.tsx`, not by its route** — switching nav tabs hides it (`display:none`) so its undo history, viewport, selection, console and panel width survive; its `page.tsx` only writes `?id=` into `openStore.ts` (`docs/open-decisions.md` §2.11). Every `window` listener the subtree owns must be gated on the `active` prop (a hidden `canvas.tsx` still `preventDefault`s the space bar, app-wide) — except `pagehide`, which must fire hidden too. And every `delete_workflow` caller must `closeDesigner(id)`, or the hidden editor retries `save_workflow` against a deleted row forever; there are two such sites, `designer/topbar.tsx` and `workflowCard.tsx`.
 
-**Static export**
+**Routing**
 
-- No dynamic route segments: a segment whose values are user-created uuids cannot be prerendered. Ids ride the query string (`?id=`), which means `useSearchParams` and therefore a `Suspense` boundary on every page that reads one.
-- `trailingSlash: true`, and every internal href must carry the slash — Tauri's asset protocol does no extensionless fallback, so a reload at a slash-less path finds no file.
-- No cookies, no request headers, no `revalidatePath`. The shell keeps no UI preference at all now that the collapsible sidebar is gone — a `<head>` script plus `localStorage` is the pattern if one comes back (`docs/ui.md`).
+- No dynamic route segments under `/dashboard`: ids ride the query string (`?id=`), so every page that reads one uses `useSearchParams` behind a `Suspense` boundary. The only dynamic segments are the API routes'.
+- Internal hrefs are slash-less (`/dashboard/agent`); there is no `trailingSlash`, which would 308 every API route and better-auth callback.
 
 ## Conventions
 
-- Components colocate with the route that uses them (e.g. `app/dashboard/topBar.tsx`); only cross-cutting code goes in `lib/`.
-- Every Rust command returns `Result<T, String>`; `lib/ipc.tsx` `call()` normalizes the rejection into an `Error`. Expected user-facing failures are `Err(String)`, never a panic.
+- Components colocate with the route that uses them (e.g. `app/dashboard/topBar.tsx`); only cross-cutting code goes in `lib/`. Server-only code goes in `lib/server/`.
+- Every command returns its JSON or throws an `Error` with a user-facing message; the RPC route sends it as `{ error }` with status 400, and `lib/ipc.tsx` `call()` rethrows it as an `Error`. Expected failures are never anything else.
+- Timestamps are `bigint` epoch milliseconds (`db.ts` parses int8 to `number`); ids are uuids from `crypto.randomUUID()`; JSON columns are `jsonb`, passed as `JSON.stringify(x)` with a `::jsonb` cast and never `JSON.parse`d on the way out. A multi-statement write uses `withTx`.
+- Tests that need Postgres make their own user with `testUser()` (`lib/server/testing.ts`) and touch only its rows — test files run in parallel against one database.
+- A known limit gets a `// ponytail: <the limit>, <when to upgrade>` comment on the code it sits on.
 - Animations respect `prefers-reduced-motion` throughout.
-- Rust modules carry their reasoning in a `//!` header. That is the durable location for subsystem detail — `docs/` indexes and connects, it does not duplicate.
+- Each `lib/server/<mod>.ts` carries its reasoning in its header comment. That is the durable location for subsystem detail — `docs/` indexes and connects, it does not duplicate.

@@ -5,10 +5,13 @@ import ProviderLogo from "@/app/dashboard/providerLogos";
 import { call } from "@/lib/ipc";
 import SecretForm from "./secretForm";
 
-// what `provider_status` returns, one row per provider, in the backend's order
+// what `provider_status` returns, one row per provider, in the backend's order.
+// The Claude Code row only exists on a self-hosted server — a hosted one
+// neither lists nor probes a local provider — so its tile and the setup below
+// render only when the server sent it.
 export type ProviderStatus = { id: string; name: string; enabled: boolean };
 
-// hardcoded in Rust too (providers.rs) — there is no port setting to read
+// hardcoded on the server too (lib/server/providers.ts) — there is no port setting to read
 const CC_ORIGIN = "127.0.0.1:8787";
 
 const CODE = "bg-foreground/10 px-1 font-mono text-xs";
@@ -18,15 +21,15 @@ function ClaudeCodeBody({ enabled, reload }: { enabled: boolean; reload: () => v
     return (
         <div className={"flex flex-col gap-3 font-mono text-sm"}>
             <p className={HINT}>
-                Claude Code runs through a small local server that speaks the OpenAI API and
-                drives your <code className={CODE}>claude</code> CLI. It uses your existing{" "}
-                <code className={CODE}>claude login</code> — there is no API key and no
-                per-token billing.
+                Claude Code runs through a small server on the same machine as Saturn that
+                speaks the OpenAI API and drives the <code className={CODE}>claude</code> CLI
+                there. It uses that machine&apos;s <code className={CODE}>claude login</code> —
+                there is no API key and no per-token billing.
             </p>
 
             <ol className={"flex list-decimal flex-col gap-2 pl-5 text-xs"}>
                 <li>
-                    install the <code className={CODE}>claude</code> CLI and run{" "}
+                    on the Saturn host, install the <code className={CODE}>claude</code> CLI and run{" "}
                     <code className={CODE}>claude login</code>
                 </li>
                 <li>
@@ -44,14 +47,14 @@ function ClaudeCodeBody({ enabled, reload }: { enabled: boolean; reload: () => v
             </ol>
 
             <p className={HINT}>
-                Saturn expects it at <code className={CODE}>http://{CC_ORIGIN}/v1</code>. That
-                address is hardcoded.
+                Saturn expects it at <code className={CODE}>http://{CC_ORIGIN}/v1</code> on its
+                own host. That address is hardcoded.
             </p>
 
             <p className={"font-mono text-xs text-red-400"}>
                 Keep it on loopback. The server drives Claude with{" "}
                 <code className={CODE}>bypassPermissions</code>, so anyone who can reach the
-                port runs arbitrary code as you.
+                port runs arbitrary code as the account it runs under.
             </p>
 
             <p className={"flex items-center gap-3 font-mono text-xs"}>

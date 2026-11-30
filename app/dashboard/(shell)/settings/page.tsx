@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import ConfirmButton from "@/app/dashboard/confirmButton";
 import EntryModal from "@/app/dashboard/entryModal";
 import { Download } from "@/app/dashboard/icons";
@@ -13,72 +13,47 @@ import McpEntryModal from "./mcpEntryModal";
 import ProviderModal, { type ProviderStatus } from "./providerModal";
 import SecretForm from "./secretForm";
 
-// the login item, which is a Keychain-shaped thing without being one: the state
-// lives outside the database (a LaunchAgent plist), so it is read back from the
-// system rather than remembered, and a failed write must not leave the checkbox
-// showing what the user clicked instead of what actually happened.
-function AutostartToggle({ enabled, onChanged }: { enabled: boolean; onChanged: () => void }) {
-    const [error, setError] = useState<string | null>(null);
-
-    return (
-        <>
-            <label className={"flex items-center gap-2 font-mono text-sm"}>
-                <input
-                    type={"checkbox"}
-                    checked={enabled}
-                    onChange={async (e) => {
-                        setError(null);
-                        try {
-                            await call("set_autostart", { enabled: e.target.checked });
-                        } catch (err) {
-                            setError(err instanceof Error ? err.message : "Could not change");
-                        }
-                        onChanged();
-                    }}
-                />
-                start Saturn when I log in
-            </label>
-            {error && <p className={"font-mono text-xs text-red-400"}>{error}</p>}
-        </>
-    );
-}
-
-// import a skill from a file instead of pasting one in: the native open panel
-// (`plugin:dialog|open`, same one-invoke call the composer's cwd chip makes),
-// then Rust reads the file — front matter for the name, the body as the
-// instructions.
+// import a skill from a file instead of pasting one in: the browser reads the
+// picked file and sends its name and text — the server never reads a path —
+// and the server takes front matter for the name, the body as the instructions.
 function ImportSkillButton({ onSaved }: { onSaved: () => void }) {
     const [error, setError] = useState<string | null>(null);
 
     return (
         <>
-            <button
-                type={"button"}
-                onClick={async () => {
-                    setError(null);
-                    try {
-                        const picked = await call<string | null>("plugin:dialog|open", {
-                            options: {
-                                multiple: false,
-                                filters: [{ name: "Skill", extensions: ["md", "markdown", "txt"] }],
-                            },
-                        });
-                        // null is a cancelled panel, not a failure
-                        if (typeof picked !== "string") return;
-                        await call("import_skill", { path: picked });
-                    } catch (err) {
-                        setError(err instanceof Error ? err.message : "Import failed");
-                        return;
-                    }
-                    onSaved();
-                }}
-                className={`flex items-center gap-2 self-start rounded-lg border border-dashed
+            {/* a label over a hidden input, so the trigger keeps the dashed
+                button's look and the native picker still opens on click and
+                on Enter/Space via the input's own focus */}
+            <label
+                className={`flex cursor-pointer items-center gap-2 self-start rounded-lg border border-dashed
                     border-foreground/30 px-3 py-1.5 font-mono text-sm text-gray-400
-                    transition-colors duration-200 hover:border-foreground hover:text-foreground`}
+                    transition-colors duration-200 hover:border-foreground hover:text-foreground
+                    has-[:focus-visible]:border-foreground has-[:focus-visible]:text-foreground`}
             >
                 <Download className={"h-3.5 w-3.5"} />
                 import skill
-            </button>
+                <input
+                    type={"file"}
+                    accept={".md,.markdown,.txt"}
+                    className={"sr-only"}
+                    onChange={async (e) => {
+                        const input = e.currentTarget;
+                        const file = input.files?.[0];
+                        // cleared so picking the same file again still fires onChange
+                        input.value = "";
+                        // no file is a cancelled picker, not a failure
+                        if (!file) return;
+                        setError(null);
+                        try {
+                            await call("import_skill", { filename: file.name, text: await file.text() });
+                        } catch (err) {
+                            setError(err instanceof Error ? err.message : "Import failed");
+                            return;
+                        }
+                        onSaved();
+                    }}
+                />
+            </label>
             {error && <p className={"font-mono text-xs text-red-400"}>{error}</p>}
         </>
     );
@@ -91,7 +66,6 @@ export default function Settings() {
                 call<RegistryEntryRow[]>("list_registry"),
                 call<ProviderStatus[]>("provider_status", { refresh: false }),
                 call<boolean>("has_github_pat"),
-                call<boolean>("autostart_enabled"),
             ]),
         [],
     );
@@ -114,7 +88,21 @@ export default function Settings() {
         [reload],
     );
 
-    const [registry = [], providers = [], patSet = false, autostart = false] = data ?? [];
+    // app/api/mcp/oauth/callback lands here with `?connected=<entryId>` or
+    // `?connect_error=<message>`. Read once, then dropped from the url so a
+    // reload does not announce it again.
+    const [connect, setConnect] = useState<{ entryId?: string; error?: string } | null>(null);
+    useEffect(() => {
+        const q = new URLSearchParams(window.location.search);
+        const entryId = q.get("connected");
+        const error = q.get("connect_error");
+        if (entryId === null && error === null) return;
+        /* eslint-disable-next-line react-hooks/set-state-in-effect -- the query is only readable in the browser, after mount */
+        setConnect(error !== null ? { error: error || "Connection failed" } : { entryId: entryId ?? "" });
+        window.history.replaceState(null, "", window.location.pathname);
+    }, []);
+
+    const [registry = [], providers = [], patSet = false] = data ?? [];
     const saturn = registry.find((entry) => entry.kind === "saturn");
     const mcpServers = registry.filter((entry) => entry.kind === "mcp");
     const skills = registry.filter((entry) => entry.kind === "skill");
@@ -125,9 +113,19 @@ export default function Settings() {
 
             {deleteError && <ErrorNote error={deleteError} />}
 
+            {/* the MCP OAuth callback's verdict — the browser left this page to
+                sign in, so the connect button that started it is long gone */}
+            {connect?.error && <ErrorNote error={connect.error} />}
+            {connect?.entryId && data && (
+                <p className={"font-mono text-sm text-green-500"} role={"status"}>
+                    {registry.find((e) => e.id === connect.entryId)?.name ?? "server"} connected —
+                    tools discovered
+                </p>
+            )}
+
             {/* one gate for the whole page: the registry, the provider statuses
-                and the PAT are local reads that land in the same tick, so four
-                independent placeholders would just be four pulsing lines */}
+                and the PAT are one round of requests that land together, so
+                three independent placeholders would just be three pulsing lines */}
             {loading && <Loading what={"loading settings"} />}
             {error && <ErrorNote error={error} retry={reload} />}
 
@@ -272,7 +270,8 @@ export default function Settings() {
                     </section>
 
                     {/* the central GitHub App is gone — one fine-grained read-only
-                        PAT in the Keychain now covers every github event node */}
+                        PAT, stored write-only per account, covers every github
+                        event node */}
                     <section
                         className={"flex w-full flex-col gap-4 rounded-xl border border-foreground/15 p-4"}
                     >
@@ -291,18 +290,6 @@ export default function Settings() {
                         />
                     </section>
 
-                    <section
-                        className={"flex w-full flex-col gap-4 rounded-xl border border-foreground/15 p-4"}
-                    >
-                        <h2 className={"font-mono text-xl"}>Startup</h2>
-
-                        <AutostartToggle enabled={autostart} onChanged={reload} />
-
-                        <p className={"font-mono text-xs text-gray-400"}>
-                            this records the path Saturn is running from, so move it to
-                            /Applications before switching it on
-                        </p>
-                    </section>
                 </>
             )}
         </div>

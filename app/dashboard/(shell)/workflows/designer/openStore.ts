@@ -24,7 +24,7 @@
 export type Open = { id: string; nonce: number };
 
 // Nothing open. Also the prerender snapshot: this module is client-only, so the
-// exported HTML always shows no designer (a fresh load has none anyway).
+// prerendered HTML always shows no designer (a fresh load has none anyway).
 const CLOSED: Open = { id: "", nonce: 0 };
 
 // One object, replaced and never mutated — `useSyncExternalStore` compares

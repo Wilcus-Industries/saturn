@@ -7,7 +7,7 @@ import DesignerHost from "./workflows/designer/host";
 
 // the designer's route, as `isActive` wants it — a nav item shape, so the same
 // segment-boundary match the top bar's chips use decides this too
-const DESIGNER = { href: "/dashboard/workflows/designer/" };
+const DESIGNER = { href: "/dashboard/workflows/designer" };
 
 // shell only. One top bar across the window and a capped content column under
 // it — there is no sidebar rail and no collapse preference to restore, so this
@@ -25,11 +25,10 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
     const onDesigner = isActive(usePathname(), DESIGNER);
 
     return (
-        // the shell fills the window and clips: the document itself never
-        // scrolls, so the WebView has nothing to rubber-band. Scrolling lives
+        // the shell fills the viewport and clips: the document itself never
+        // scrolls, so the page has nothing to rubber-band. Scrolling lives
         // in <main> alone, which keeps the bar pinned by construction.
-        // border-t is the seam against the native titlebar, which sits directly
-        // on top of the content with nothing between it and the window chrome.
+        // border-t is the seam against the browser's own chrome above it.
         <div className={"flex h-dvh flex-col overflow-hidden border-t border-foreground/15"}>
             <TopBar />
             {/* overflow-x-hidden is what lets a child break out of the content

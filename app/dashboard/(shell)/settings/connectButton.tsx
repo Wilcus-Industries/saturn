@@ -5,10 +5,11 @@ import Spinner from "@/app/dashboard/spinner";
 import { call } from "@/lib/ipc";
 
 // pulls tools/list for one MCP server and merges the result into its stored
-// allowlist. A server that answers 401 sends the user through OAuth first — the
-// browser opens, Rust waits on a loopback redirect, and the spinner runs for the
-// whole of it. This error only comes back when a *manual* token was the
-// credential that got rejected; an OAuth 401 re-authorizes instead.
+// allowlist. A server that answers 401 sends the user through OAuth first: the
+// command returns `{ authorizeUrl }`, this tab goes there, and
+// app/api/mcp/oauth/callback brings it back to settings with the verdict. This
+// error only comes back when a *manual* token was the credential that got
+// rejected; an OAuth 401 re-authorizes instead.
 const TOKEN_REJECTED = "MCP server requires authorization";
 
 export default function ConnectButton({
@@ -41,9 +42,9 @@ export default function ConnectButton({
                 onClick={async () => {
                     setStatus(null);
                     setPending(true);
-                    let count: number;
+                    let result: number | { authorizeUrl: string };
                     try {
-                        count = await call<number>("discover_mcp_tools", { id });
+                        result = await call<number | { authorizeUrl: string }>("discover_mcp_tools", { id });
                     } catch (err) {
                         const raw = err instanceof Error ? err.message : "Connection failed";
                         // an MCP server's error body can be arbitrarily long and
@@ -60,6 +61,19 @@ export default function ConnectButton({
                     } finally {
                         setPending(false);
                     }
+                    if (typeof result !== "number") {
+                        // the endpoint comes from the MCP server's own metadata:
+                        // only an http(s) url may take this tab anywhere — a
+                        // javascript: one would run in Saturn's origin
+                        if (!/^https?:\/\//i.test(result.authorizeUrl)) {
+                            setStatus({ text: "MCP server sent an invalid sign-in address", bad: true });
+                            return;
+                        }
+                        setPending(true); // until the page is gone
+                        window.location.assign(result.authorizeUrl);
+                        return;
+                    }
+                    const count = result;
                     setStatus({ text: `${count} tool${count === 1 ? "" : "s"} found`, bad: false });
                     onDiscovered();
                 }}

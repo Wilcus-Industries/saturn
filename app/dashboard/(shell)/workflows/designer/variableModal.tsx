@@ -24,7 +24,7 @@ export type VariableRow = {
 // error from the failed call. A secret checkbox picks the mode at creation only
 // (locked on edit — flipping could reveal a write-only secret): secret =
 // write-only value field (blank keeps, checkbox clears); regular = a plaintext
-// value field, prefilled + editable. The write-only rules are enforced in Rust;
+// value field, prefilled + editable. The write-only rules are enforced on the server;
 // success closes and asks the designer's page to refetch the registry.
 export default function VariableModal({
     target,
@@ -96,7 +96,7 @@ export default function VariableModal({
                                 name: String(formData.get("name") ?? "").trim(),
                                 value: String(formData.get("value") ?? "").trim(),
                                 clearValue: formData.get("clearValue") === "on",
-                                // ignored on edit — Rust reads the stored mode
+                                // ignored on edit — the server reads the stored mode
                                 secret: formData.get("secret") === "on",
                             });
                         } catch (err) {

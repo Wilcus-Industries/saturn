@@ -71,7 +71,7 @@ const ONE_EVENT = "one event per workflow — remove the existing one first";
 // github-star is the only event that cannot poll unauthenticated: page 1 of
 // /stargazers carries no ETag, so it spends ~120 requests/hour of a 60/hour
 // anonymous budget and the 403 stalls every other GitHub watch. The poller
-// skips it too (src-tauri/src/github.rs, `Resource::pollable`).
+// skips it too (lib/server/github.ts, `pollable`).
 const STAR_NEEDS_PAT = "needs a GitHub token — add one in settings";
 
 // what to do about a provider missing from list_models' array — it isn't
@@ -209,6 +209,7 @@ export default function Toolbox({
     variables,
     models: providers,
     githubLinked,
+    selfHosted,
     onSpawnStart,
     onEditVariable,
     hasEvent,
@@ -223,6 +224,8 @@ export default function Toolbox({
     // this picks the rate-limit hint under the github app heading and disables
     // the one chip that can't run unauthenticated (github-star)
     githubLinked: boolean;
+    // a hosted server never lists a local provider, so it gets no hint either
+    selfHosted: boolean;
     onSpawnStart: SpawnStart;
     // open the secret-variable modal — "new" (the +add row) or an existing row
     // to edit. The modal itself is hosted by the designer (a variable node on
@@ -320,7 +323,7 @@ export default function Toolbox({
     );
     // providers with no credential at all — each names its own fix below
     const missing = Object.keys(PROVIDER_HINT).filter(
-        (id) => !providers.some((p) => p.provider === id),
+        (id) => (selfHosted || id === "openrouter") && !providers.some((p) => p.provider === id),
     );
 
     // match count per group — only surfaced while a query is active

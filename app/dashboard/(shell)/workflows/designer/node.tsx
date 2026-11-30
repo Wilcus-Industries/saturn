@@ -89,6 +89,13 @@ export type OpenCronHandler = (
     nodeId: string,
 ) => void;
 
+// an event:webhook node opens the webhook-url popover when clicked (press with
+// no drag); the anchor is the node's client-space bottom-left corner, like cron
+export type OpenWebhookHandler = (
+    anchor: { x: number; y: number },
+    nodeId: string,
+) => void;
+
 // an mcp server chip opens the tool picker popover when clicked (press with
 // no drag); the anchor is the node's client-space bottom-left corner, like cron
 export type OpenToolsHandler = (
@@ -175,6 +182,7 @@ export default memo(function Node({
     onPortPointerDown,
     onOpenPicker,
     onOpenCron,
+    onOpenWebhook,
     onOpenTools,
     onOpenInfo,
     onOpenVariable,
@@ -232,6 +240,7 @@ export default memo(function Node({
     onPortPointerDown: PortPointerDownHandler;
     onOpenPicker?: OpenPickerHandler;
     onOpenCron?: OpenCronHandler;
+    onOpenWebhook?: OpenWebhookHandler;
     onOpenTools?: OpenToolsHandler;
     onOpenInfo?: OpenInfoHandler;
     onOpenVariable?: OpenVariableHandler;
@@ -523,10 +532,10 @@ export default memo(function Node({
     }
 
     // event circles (h-12 w-12 = EVENT_H × EVENT_W, h-6 label strip =
-    // EVENT_LABEL_H) — only input-less event entries (schedule, legacy start;
-    // see geometry's isEventEntry): icon centered, label underneath, a single
-    // flow output anchored per geometry.ts. Platform events carry config-port
-    // inputs and render as generic rectangles below. Icon: the platform
+    // EVENT_LABEL_H) — only the flow-out-only event entries (schedule, legacy
+    // start; see geometry's isEventEntry): icon centered, label underneath, a
+    // single flow output anchored per geometry.ts. Platform events and the
+    // webhook carry a payload output and render as generic rectangles below. Icon: the platform
     // favicon (logoDomain), else the emoji, else the ▶ fallback.
     if (isEventEntry(entry)) {
         const flowOut = entry.outputs.find((p) => p.kind === "flow");
@@ -1172,6 +1181,15 @@ export default memo(function Node({
 
     const overriddenSet = new Set(overriddenIds ? overriddenIds.split(",") : []);
 
+    // the webhook's URL lives on the workflow row, not in config, so a click
+    // (press with no drag) opens its popover — the schedule circle's gesture
+    const isWebhook = entry.key === "event:webhook";
+    const webhookEndDrag = (e: ReactPointerEvent<HTMLDivElement>) => {
+        if (!clickedNotDragged()) return;
+        const r = e.currentTarget.getBoundingClientRect();
+        onOpenWebhook?.({ x: r.left, y: r.bottom + 4 }, node.id);
+    };
+
     return (
         <BlockShell
             nodeId={node.id}
@@ -1182,7 +1200,7 @@ export default memo(function Node({
             className={`absolute bg-background pb-1 font-mono text-xs ${entry.missing ? "opacity-50" : ""}`}
             onPointerDown={onPointerDown}
             onPointerMove={onPointerMove}
-            onPointerUp={endDrag}
+            onPointerUp={isWebhook ? webhookEndDrag : endDrag}
             onPointerCancel={endDrag}
         >
             <IssueDot level={issueLevel} />
@@ -1194,7 +1212,8 @@ export default memo(function Node({
             {entry.category === "events" && !entry.missing && <EntryBadge />}
             <div
                 style={{ height: HEADER_H }}
-                className={`flex cursor-grab items-center gap-1 px-2 ${styles.headerBg}`}
+                title={isWebhook ? "click for the webhook url" : undefined}
+                className={`flex ${isWebhook ? "cursor-pointer" : "cursor-grab"} items-center gap-1 px-2 ${styles.headerBg}`}
             >
                 <EntryIcon entry={entry} />
                 <span className={`truncate ${entry.missing ? "text-gray-400" : ""}`}>

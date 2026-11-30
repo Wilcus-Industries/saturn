@@ -16,7 +16,7 @@ import NavIcon from "./navIcon";
 // The shell's only navigation: one 3rem bar across the top of the window, mark
 // then chips. Descended from the hosted product's phone top bar (`mobileNav.tsx`,
 // dropped in c88d578 and restored here) with the width gate removed, because a
-// desktop window has room for the chips beside the mark and this reads better
+// laptop-width window has room for the chips beside the mark and this reads better
 // than the rail it replaced — a 16rem sidebar spent a sixth of the window on five
 // links. There is no collapsed state to remember, so no <head> script and no
 // `data-sidebar` attribute either.
@@ -26,7 +26,7 @@ import NavIcon from "./navIcon";
 // that grows to fit its content; change it and change
 // `(shell)/agent/page.tsx`'s calc with it.
 // the one chip with a moving destination — matched by value against NAV's href
-const WORKFLOWS = "/dashboard/workflows/";
+const WORKFLOWS = "/dashboard/workflows";
 
 export default function TopBar() {
     const pathname = usePathname();
@@ -49,7 +49,7 @@ export default function TopBar() {
             {/* the mark alone — the wordmark it used to sit beside is gone, and
                 aria-label was already carrying the accessible name */}
             <Link
-                href={"/dashboard/agent/"}
+                href={"/dashboard/agent"}
                 aria-label={"Saturn agent"}
                 className={"flex shrink-0 items-center"}
             >
@@ -70,7 +70,7 @@ export default function TopBar() {
                     // chip doesn't
                     const to =
                         openId && href === WORKFLOWS
-                            ? `${WORKFLOWS}designer/?id=${openId}`
+                            ? `${WORKFLOWS}/designer?id=${openId}`
                             : href;
                     return (
                         <Link
@@ -98,7 +98,9 @@ export default function TopBar() {
                 module state, and none of it may survive into the next account */}
             <div className={"ml-auto flex shrink-0 items-center gap-3 font-mono text-xs text-gray-400"}>
                 {session && (
-                    <span title={session.user.name} className={"max-w-48 truncate"}>
+                    // hidden on phones: this block is shrink-0, so at 390px the
+                    // address alone squeezed the nav chips to zero width
+                    <span title={session.user.name} className={"max-w-48 truncate max-sm:hidden"}>
                         {session.user.email}
                     </span>
                 )}

@@ -71,7 +71,11 @@ export default function SessionSidebar({
     // safe as an initializer, with no <head> script of the kind the deleted shell
     // sidebar needed: the page renders this only once the session fetch has
     // resolved, so it never runs during hydration and cannot mismatch.
-    const [open, setOpen] = useState(() => localStorage.getItem(KEY) !== "0");
+    // with no saved choice it starts collapsed on a phone, where the open w-56
+    // column left the transcript and composer about 100px
+    const [open, setOpen] = useState(
+        () => (localStorage.getItem(KEY) ?? (matchMedia("(min-width: 640px)").matches ? "1" : "0")) !== "0",
+    );
     const [editing, setEditing] = useState<string | null>(null);
     const [draft, setDraft] = useState("");
     const [err, setErr] = useState("");

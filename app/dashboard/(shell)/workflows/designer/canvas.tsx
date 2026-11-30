@@ -41,6 +41,7 @@ import Node, {
     type OpenSystemHandler,
     type OpenToolsHandler,
     type OpenVariableHandler,
+    type OpenWebhookHandler,
     type PortPointerDownHandler,
 } from "./node";
 
@@ -88,7 +89,7 @@ const FIT_MAX_ZOOM = 1;
 // The saturn-agent node has no model field left to fall back to, and an unwired
 // port there means DEFAULT_MODEL rather than "no model" — without this the
 // reasoning select would lock on a node that will in fact run on a
-// reasoning-capable model (lib/agent.ts, mirroring saturn.rs).
+// reasoning-capable model (lib/agent.ts DEFAULT_MODEL, which the server runs on too).
 function resolveAgentModelSlug(graph: WorkflowGraph, node: WorkflowNode): string {
     const edge = graph.edges.find(
         (e) => e.kind === "value" && e.to.nodeId === node.id && e.to.portId === "model",
@@ -171,6 +172,7 @@ export default function Canvas({
     onPortPointerDown,
     onOpenPicker,
     onOpenCron,
+    onOpenWebhook,
     onOpenTools,
     onOpenInfo,
     onOpenVariable,
@@ -218,6 +220,7 @@ export default function Canvas({
     onPortPointerDown: PortPointerDownHandler;
     onOpenPicker?: OpenPickerHandler;
     onOpenCron?: OpenCronHandler;
+    onOpenWebhook?: OpenWebhookHandler;
     onOpenTools?: OpenToolsHandler;
     onOpenInfo?: OpenInfoHandler;
     onOpenVariable?: OpenVariableHandler;
@@ -670,6 +673,7 @@ export default function Canvas({
                             onPortPointerDown={onPortPointerDown}
                             onOpenPicker={onOpenPicker}
                             onOpenCron={onOpenCron}
+                            onOpenWebhook={onOpenWebhook}
                             onOpenTools={onOpenTools}
                             onOpenInfo={onOpenInfo}
                             onOpenVariable={onOpenVariable}

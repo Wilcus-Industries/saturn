@@ -25,7 +25,7 @@ export default function WorkflowModal({
     const [name, setName] = useState("");
     const [description, setDescription] = useState("");
 
-    // name/emoji/description are validated in Rust; blank emoji becomes ⚙️ there
+    // name/emoji/description are validated on the server; blank emoji becomes ⚙️ there
     const save = async (formData: FormData) => {
         const fields = {
             name: String(formData.get("name") ?? "").trim(),
@@ -39,7 +39,7 @@ export default function WorkflowModal({
                 // create used to redirect from the server action; now the command
                 // hands back the row and the modal navigates itself
                 const created = await call<{ id: string }>("create_workflow", fields);
-                router.push(`/dashboard/workflows/designer/?id=${created.id}`);
+                router.push(`/dashboard/workflows/designer?id=${created.id}`);
                 return;
             }
         } catch (err) {

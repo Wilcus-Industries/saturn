@@ -6,7 +6,7 @@ import { ChevronDown } from "@/app/dashboard/icons";
 import { call } from "@/lib/ipc";
 import RunGlyph from "./runGlyph";
 
-// saturn::SessionRow, camelCase over IPC
+// lib/server/saturn.ts SessionRow, camelCase over the wire
 export type SessionRow = {
     id: string;
     name: string;

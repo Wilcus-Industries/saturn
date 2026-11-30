@@ -524,6 +524,9 @@ export function buildAuthorizeUrl(args: {
     } catch {
         throw new Error("Invalid authorize URL");
     }
+    // the browser navigates here, in Saturn's own origin: a server-supplied
+    // `javascript:` endpoint would run as the signed-in user
+    if (url.protocol !== "https:" && url.protocol !== "http:") throw new Error("Invalid authorize URL");
     const pairs: [string, string][] = [
         ["response_type", "code"],
         ["client_id", args.clientId],

@@ -1,7 +1,7 @@
 // Workflow designer data model: node catalog, graph types, validation and
-// connection rules. Shared by the designer canvas and the test-run
-// interpreter; the save-time caps and shape guard live in
-// src-tauri/src/workflow.rs, which is what actually gates a save.
+// connection rules. Shared by the designer canvas and lib/server (the
+// interpreter, the validator); the save-time caps, the shape guard and the deep
+// validator live in lib/server/workflow.ts, which is what actually gates a save.
 
 import catalogJson from "@/catalog.json";
 
@@ -130,8 +130,8 @@ export type WorkflowGraph = { nodes: WorkflowNode[]; edges: WorkflowEdge[] };
 export const valuePort = (id: string, label = id): PortSpec => ({ id, label, kind: "value" });
 
 // The node catalog is data, not code: catalog.json is the single source of
-// truth, read here by import and by the Rust interpreter with include_str!, so
-// the two runtimes can never drift. It is a serialized snapshot — the
+// truth, read here by import — and the server reads it through this module, so
+// the designer and the interpreter can never drift. It is a serialized snapshot — the
 // integration:* / event:* entries at its tail were generated from
 // lib/integrations.ts's INTEGRATIONS / EXTENSION_EVENTS, so changing a
 // descriptor there means regenerating the JSON.
@@ -158,7 +158,7 @@ export const valuePort = (id: string, label = id): PortSpec => ({ id, label, kin
 //   ports; "memory" and "session" are single-edge (one store, one chat per
 //   agent) so edgesToReplace auto-swaps. A wired "session" makes the agent's
 //   conversation persist across runs — the chat's window seeds the transcript
-//   and the exchange is appended back (src-tauri/src/saturn.rs). config.system
+//   and the exchange is appended back (lib/server/saturn.ts). config.system
 //   is authored via the system-prompt popover and the same-id port overrides it; config.model is the fallback when "model" is
 //   unwired. "result" carries a data:image/… URL when output=image.
 // - saturn-agent: the agent node's shape in its own black "gateway" category, but
@@ -167,7 +167,7 @@ export const valuePort = (id: string, label = id): PortSpec => ({ id, label, kin
 //   single-edge "session" (a chat chip) and "model" (a model node). config.session
 //   and config.model have no inputs left — they survive only as fallbacks for
 //   graphs saved before the ports, blank → "workflow" and
-//   src-tauri/src/saturn.rs's DEFAULT_MODEL. Its one config field is "reasoning",
+//   lib/agent.ts's DEFAULT_MODEL. Its one config field is "reasoning",
 //   gated on the resolved model exactly as the agent's is.
 // - model: always one static node type — per-model toolbox chips just prefill
 //   config.model, so graphs never reference keys that vanish with the list.
@@ -176,7 +176,7 @@ export const valuePort = (id: string, label = id): PortSpec => ({ id, label, kin
 //   add a value output carrying the sender's result.
 // - event:*: no flow input (they're entry points), one value input per config
 //   field, "payload" carries the event as a JSON string. Their config is
-//   resolved statically by src-tauri/src/events.rs, never by the interpreter. No
+//   resolved statically by lib/server/events.ts, never by the interpreter. No
 //   `section`: unlike integration actions they paint with the events color.
 export const CATALOG = catalogJson as CatalogEntry[];
 // mcp and skill nodes come exclusively from the user registry (lib/registry.ts)

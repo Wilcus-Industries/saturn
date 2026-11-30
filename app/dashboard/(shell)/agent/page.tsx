@@ -20,7 +20,7 @@ const load = () =>
 // the store is client-only, so the prerendered HTML has no session
 const noSession = () => "";
 
-// Saturn Agent — the app's front door, and the window's opening url. No Suspense
+// Saturn Agent — the app's front door, and the url it opens on. No Suspense
 // boundary: nothing here reads useSearchParams.
 export default function Agent() {
     const { data, error, loading, reload } = useAsync(load);
@@ -57,7 +57,7 @@ export default function Agent() {
         >
             {/* the transcript is gated on the SESSION only, never on this fetch:
                 the store already holds the conversation, `load` includes
-                `list_models` (a blocking network command that re-probes every
+                `list_models` (a command that waits on the network and re-probes every
                 30s), and blanking the chat until that lands is what made a turn
                 look like it had died on every navigation back here */}
             {sessions && sessionId && (
@@ -73,7 +73,7 @@ export default function Agent() {
                 composer center themselves on their own max-w-2xl, so losing the
                 shell's max-w-5xl costs nothing. The notes ride above it here
                 rather than beside the sidebar */}
-            <div className={"flex min-w-0 flex-1 flex-col px-8 pb-4"}>
+            <div className={"flex min-w-0 flex-1 flex-col px-3 pb-4 sm:px-8"}>
                 {loading && !sessionId && <Loading what={"loading chat"} />}
                 {error && <ErrorNote error={error} retry={reload} />}
                 {sessionId && <AgentChat models={data?.[1]} />}

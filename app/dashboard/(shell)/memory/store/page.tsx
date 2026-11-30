@@ -37,7 +37,7 @@ function MemoryStore() {
     return (
         <div className={"flex flex-col gap-6"}>
             <Link
-                href={"/dashboard/memory/"}
+                href={"/dashboard/memory"}
                 className={`font-mono text-sm text-gray-400 underline underline-offset-4
                     transition-colors duration-200 hover:text-foreground`}
             >
@@ -137,7 +137,7 @@ function MemoryStore() {
     );
 }
 
-// useSearchParams needs a Suspense boundary to prerender under `output: export`
+// useSearchParams needs a Suspense boundary, or `next build` refuses to prerender the page
 export default function MemoryStorePage() {
     return (
         <Suspense fallback={<Loading what={"loading store"} />}>

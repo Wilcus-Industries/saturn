@@ -74,7 +74,7 @@ export default function Topbar({
             }
         >
             <Link
-                href={"/dashboard/workflows/"}
+                href={"/dashboard/workflows"}
                 className={
                     "rounded-full px-3 py-1 text-gray-400 transition-colors duration-200 hover:bg-foreground hover:text-background"
                 }
@@ -90,7 +90,7 @@ export default function Topbar({
                 at every width — a compact glyph below sm, the full label from
                 sm up (accessible name comes from aria-label either way). */}
             <Link
-                href={`/dashboard/workflows/runs/?id=${workflowId}`}
+                href={`/dashboard/workflows/runs?id=${workflowId}`}
                 aria-label={"runs"}
                 title={"run history"}
                 className={`inline-flex shrink-0 items-center rounded-full border border-foreground/15
@@ -175,7 +175,7 @@ export default function Topbar({
                             .catch(() => {})
                             .then(() => {
                                 closeDesigner(workflowId);
-                                router.push("/dashboard/workflows/");
+                                router.push("/dashboard/workflows");
                             })
                     }
                 />

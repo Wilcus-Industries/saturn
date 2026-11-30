@@ -40,7 +40,7 @@ function duration(start: number, end: number): string {
 }
 
 function WorkflowRuns() {
-    // the [id] segment is gone — static export can't enumerate dynamic routes
+    // the id rides the query string, as every page's does (no [id] segment)
     const id = useSearchParams().get("id") ?? "";
 
     const load = useCallback(
@@ -68,7 +68,7 @@ function WorkflowRuns() {
                 </h1>
                 <span className={"font-mono text-sm text-gray-400"}>runs</span>
                 <Link
-                    href={`/dashboard/workflows/designer/?id=${id}`}
+                    href={`/dashboard/workflows/designer?id=${id}`}
                     className={`font-mono text-sm text-gray-400 underline underline-offset-4
                         transition-colors duration-200 hover:text-foreground`}
                 >
@@ -162,7 +162,7 @@ function WorkflowRuns() {
     );
 }
 
-// useSearchParams needs a Suspense boundary above it under static export
+// the route is prerendered, so useSearchParams needs a Suspense boundary above it
 export default function WorkflowRunsPage() {
     return (
         <Suspense fallback={<Loading what={"loading runs"} />}>

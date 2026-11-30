@@ -37,8 +37,10 @@ const PRINT_GRAPH = {
 };
 
 describe("surface", () => {
-    it("has every main.rs command, plus server_info and webhook_url", () => {
-        expect(Object.keys(commands).sort()).toEqual([...MAIN_RS, "server_info", "webhook_url"].sort());
+    it("has every main.rs command, plus server_info and the webhook pair", () => {
+        expect(Object.keys(commands).sort()).toEqual(
+            [...MAIN_RS, "server_info", "webhook_url", "rotate_webhook_secret"].sort(),
+        );
     });
 });
 
@@ -126,6 +128,7 @@ describe("tenancy", () => {
             expect(await call(b, "delete_workflow", { id })).toBeUndefined();
             expect(await call(b, "list_runs", { workflowId: id })).toEqual([]);
             await expect(call(b, "webhook_url", { workflowId: id })).rejects.toThrow("Not found");
+            await expect(call(b, "rotate_webhook_secret", { workflowId: id })).rejects.toThrow("Not found");
         }
         for (const sessionId of [chat.id, UNKNOWN]) {
             expect(await call(b, "saturn_get_messages", { sessionId })).toEqual([]);

@@ -4,8 +4,7 @@ import type { NextConfig } from "next";
 // all "use client", but API routes (better-auth, /api/rpc, /api/events) and the
 // background loops started from instrumentation.ts need a real server, so there
 // is no `output: "export"`. There is no `trailingSlash` either — it would 308
-// every API route and better-auth callback to a slash-suffixed path; internal
-// hrefs that still carry a trailing slash resolve via Next's own redirect.
+// every API route and better-auth callback to a slash-suffixed path.
 //
 // Security headers are defense in depth. No known XSS sink (React escapes; the
 // Saturn Agent transcript renders markdown through assistant-ui, not raw HTML),

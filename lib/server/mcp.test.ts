@@ -187,6 +187,12 @@ describe("mcp (pure)", () => {
         expect(url).toContain("?tenant=t1&response_type=code");
         expect(url.match(/state=/g)).toHaveLength(1);
         expect(url).toContain("state=s&");
+        // the browser is sent here: anything but http(s) is refused
+        for (const authUrl of ["javascript:alert(1)//", "data:text/html,x", "file:///etc/passwd"]) {
+            expect(() =>
+                buildAuthorizeUrl({ authUrl, clientId: "a", redirectUri: "r", state: "s", challenge: "c", resource: "r", scope: null }),
+            ).toThrow("Invalid authorize URL");
+        }
     });
 
     it("parses both streamable http body shapes", () => {

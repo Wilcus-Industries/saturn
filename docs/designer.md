@@ -2,7 +2,7 @@
 
 > Part of the Saturn docs set indexed in `CLAUDE.md`. Node shapes and the catalog are in `docs/nodes.md`; execution is `docs/workflows.md`.
 
-`/dashboard/workflows/designer/?id=` — inside the `(shell)` group, under the
+`/dashboard/workflows/designer?id=` — inside the `(shell)` group, under the
 dashboard top bar. ~20 components colocate with it.
 
 **It is not mounted by its route.** `page.tsx` only writes `?id=` into
@@ -28,8 +28,8 @@ Two things fall out of staying mounted:
   (the chat's "open in designer →" for a workflow the hidden designer holds), and
   it remounts nothing, so it is the only signal the handoff effect gets.
 
-`host.tsx` fans out five IPC calls (`get_workflow`, `list_registry`,
-`saturn_list_sessions`, `list_models`, `has_github_pat`) and passes the results to
+`host.tsx` fans out six RPC calls (`get_workflow`, `list_registry`,
+`saturn_list_sessions`, `list_models`, `has_github_pat`, `server_info`) and passes the results to
 `designer.tsx`, keyed on the workflow id so switching workflows remounts rather
 than re-renders — the graph seeds a reducer at mount. It passes
 `useAsync(..., { live: false })`: a background cron run firing `data-changed`
@@ -51,7 +51,13 @@ edit landing back on a JSON-identical graph stays dirty and costs one redundant
 autosave.
 
 Autosave is debounced and flushed on unmount (`callVoid("save_workflow")` reading
-`graphRef`, since an unmount cannot await). Cmd/Ctrl+S saves immediately.
+`graphRef`, since an unmount cannot await). Closing or reloading the tab unmounts
+nothing, so a `pagehide` listener does the same two things — save a dirty graph,
+`stop_run` a live test run — through `callVoid`'s `keepalive`. It is the one
+`window` listener **not** gated on `active`: a hidden designer still holds unsaved
+edits. A graph over ~60 KB is too big for `keepalive` and is lost if the tab closes
+inside the autosave window. A `beforeunload` prompt guards a dirty graph as well.
+Cmd/Ctrl+S saves immediately.
 
 **Arrow-key nudge coalescing:** a burst of presses moves the selection one grid
 cell each via *transient* `moveNodes` (the same action a live drag uses
@@ -145,6 +151,10 @@ reads — never run through the other groups' match loops. The blank model chip
 The variables split stays visible on every tab and keeps its 45% max-height even
 when the query filters everything out (empty state: `no variables match "{q}"`).
 
+The `models` tab's empty-state hint names only what this server can connect:
+`host.tsx` passes `server_info.selfHosted` to the toolbox, so a hosted server
+never suggests starting the Claude Code server.
+
 **Disabled chips** use one affordance (`cursor-not-allowed opacity-40`) and one
 prop: `Chip`'s `disabled?: string` — undefined means enabled, a string is the
 tooltip explaining which rule applies. Two rules disable chips today: the
@@ -172,11 +182,20 @@ Each popover keeps its own before-snapshot and commits through `commitConfig` in
 | `pathPicker.tsx` | the `{}` button on `extract.path` | a dot-path, from a JSON tree of the sampled upstream value |
 | `chipInfoPopover.tsx` | a skill or memory chip | nothing — read-only info + a wiring hint |
 | `variableModal.tsx` | a variable box (or the toolbox row) | the registry, then `onRegistryChange` |
+| `webhookPopover.tsx` | an `event:webhook` node | nothing in the graph — see below |
 
 No chip is a dead click. `variableModal` is hosted by `designer.tsx` rather than
 the toolbox so both entry points share one instance; the canvas click routes
 through a memo-safe `onOpenVariable(nodeId)` that resolves the row against a live
 `variablesRef` mirror.
+
+**The webhook popover touches no graph state.** The secret lives on the
+`workflow` row (`webhook_secret`), not in node config, so there is no undo step:
+it shows the URL `webhook_url` returns (minting the secret on first open) with a
+copy button, a regenerate button (`rotate_webhook_secret` — the old URL stops
+working at once) and a warning that a leaked URL lets anyone trigger the workflow.
+Copy needs a secure context, i.e. https or localhost. The handler is a stable
+`onOpenWebhook` prop, the same memo-safe pattern as `onOpenCron`.
 
 The path picker samples the port that actually feeds the clicked config field —
 its `overriddenBy` port when declared, else the node's first value input
@@ -185,7 +204,7 @@ its `overriddenBy` port when declared, else the node's first value input
 ## Validation surfacing
 
 `useDeferredValue(present)` + an effect calling `call("validate_graph", { graph })`
-(Rust rebuilds `byKey` and reads the PAT itself, so neither is an argument).
+(the server rebuilds `byKey` and reads the PAT itself, so neither is an argument).
 The deferral **is** the debounce: `present` settles between edits and the
 validator is linear over a graph capped at `MAX_NODES`, so re-running it per
 settled edit is cheap. It is suppressed on an empty graph so a fresh workflow
@@ -215,14 +234,15 @@ labelled by `describeCron`), a runs-history link, and the run button.
 Running does three things in order:
 
 1. **subscribes before anything can emit** — `test_run` is the only producer, but
-   the run starts in Rust the moment the command returns;
-2. **saves the graph first.** `test_run` executes the *saved* graph — Rust
+   the run starts on the server the moment the command returns, so it awaits
+   `onEvent` (which resolves once the stream is open);
+2. **saves the graph first.** `test_run` executes the *saved* graph — the server
    re-reads the row — so an unsaved edit would run the old one;
-3. calls `test_run` with the selected event node as `entry_node_ids`.
+3. calls `test_run` with the selected event node as `entryNodeIds`.
 
-Sample event payloads are **not** passed in. `execute_run` seeds every event node
-from `events::sample_payload`, i.e. from the transports' own production builders
-(`docs/open-decisions.md` §1.4).
+Sample event payloads are **not** passed in. `runner.executeRun` seeds every
+event node from `events.samplePayload`, i.e. from the transports' own production
+builders — the webhook's included (`docs/open-decisions.md` §1.4).
 
 Three events come back: `run-log` (console lines, streamed into the resizable
 bottom `console.tsx` panel — an `image` line renders inline as an `<img>`),
@@ -230,9 +250,13 @@ bottom `console.tsx` panel — an `image` line renders inline as an `<img>`),
 The designer filters on `trigger === "manual"` so a concurrent cron run's lines
 don't land in the console; `test_run`'s own early failures emit a synthetic
 `run-finished` with that same trigger, or the topbar would stay stuck on "stop"
-for the life of the mount.
+for the life of the mount. Events are per user, so another account's runs never
+arrive at all — but two of the *same* user's tabs test-running at once can still
+cross: starting a run aborts that user's previous one (`commands.ts` keeps one
+controller per user), and its late `run-finished` can end the other tab's
+listening early. Filtering on run id would fix it; `test_run` does not return one.
 
-`run-value` text is capped by Rust at exactly `MAX_SAMPLE_CHARS` UTF-16 units
+`run-value` text is capped by the server at exactly `MAX_SAMPLE_CHARS` UTF-16 units
 with **no truncation marker** — a marker is not a JSON suffix — so the designer
 tests `>=` the cap, not `>`, to know a sample was cut and will not parse.
 
@@ -242,7 +266,7 @@ in-flight HTTP request or model call finishes first.
 ## The agent panel
 
 `agentPanel.tsx` docks Saturn Agent beside the canvas — the same chat as
-`/dashboard/agent/`, sharing its conversation through module state
+`/dashboard/agent`, sharing its conversation through module state
 (`docs/ui.md`). Open state and width live in `designer.tsx` and are never
 persisted, the same call the console panel makes; they outlive a nav tab switch
 only because nothing unmounts, and die with the workflow. Arriving from the
@@ -256,8 +280,8 @@ A `save_graph` targeting **this** workflow arrives as a `g` frame and is adopted
 by `handleAgentGraph`: `replaceGraph` (one undo step, so Cmd+Z restores whatever
 the canvas had), `setSavedGraph` so the autosave doesn't write it straight back,
 and a cleared selection because the new graph may reuse node ids for different
-nodes. It is not re-validated here — Rust ran `validate_graph_strict` and
-`check_graph` before emitting the frame.
+nodes. It is not re-validated here — the server ran `validateGraphStrict` and
+`checkGraph` before emitting the frame.
 
 ## Geometry
 
@@ -287,3 +311,9 @@ popover).
 Selection outlines paint on each shape's outer positioned wrapper, label strips
 included. One accepted quirk: an event circle's label strip is wider than its
 48px wrapper and overflows the outline.
+
+**An event circle is an event whose only port is the flow `out`** (`isEventEntry`:
+no inputs, every output a flow port) — `schedule`, `run`, the legacy `start`.
+Every platform event, `event:webhook` included, carries a `payload` output and
+renders as a rectangle; a circle draws only `out`, which is why the webhook node
+once could not have its payload wired.

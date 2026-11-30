@@ -31,9 +31,10 @@ const MAX_LISTED = 120;
 // graph, acting on the working directory through run_command, and scheduling.
 // They prefill the box rather than send: the first two are worth a read before
 // they run, and the third names a schedule the user will want to change.
+const CWD_SUGGESTION = "Explain the code in my working directory";
 const SUGGESTIONS = [
     "Create a Discord bot workflow that connects Saturn Agent to a Discord bot",
-    "Explain the code in my working directory",
+    CWD_SUGGESTION,
     "Build a workflow that runs every morning and sends me a summary",
 ];
 
@@ -41,7 +42,7 @@ const SUGGESTIONS = [
 const REASONING_LEVELS = ["off", "low", "medium", "high"] as const;
 
 // last pick, remembered across reloads and the dashboard ⇄ designer handoff.
-// localStorage, not a cookie: there is no server left to read one. Read back in
+// localStorage, not a cookie: no server render needs it. Read back in
 // a mount effect rather than a <head> script — the composer already enters on a
 // 120ms delay (.agent-enter-late), so the one-frame swap is invisible, and head
 // scripts are for things that would shift layout.
@@ -97,12 +98,16 @@ export default function AgentComposer({
     // the working directory is per SESSION, not a localStorage pref like the two
     // above: it is where run_command starts and the tree the model is told to
     // work in, so it belongs to the conversation that will act in it. Read from
-    // the store
-    // rather than taken as a prop — agentChat.tsx does not carry the id, and
-    // both of its mount points already share this module state.
+    // the store rather than taken as a prop — agentChat.tsx does not carry the
+    // id, and both of its mount points already share this module state.
     const sessionId = useSyncExternalStore(subscribe, getSessionId, () => "");
+    // only a self-hosted server has a shell, so only it has a working directory:
+    // hosted, the chip, the branch line and the cwd starter are not rendered at all
+    const [selfHosted, setSelfHosted] = useState(false);
     const [cwd, setCwd] = useState("");
     const [cwdError, setCwdError] = useState("");
+    // the path being typed while the chip is an input; null when it is a chip
+    const [cwdDraft, setCwdDraft] = useState<string | null>(null);
     // the branch in that directory, or "" when it is not a repository. Two
     // worktrees of one repo clip to nearly the same path in the chip above, and
     // this is what tells them apart.
@@ -116,7 +121,16 @@ export default function AgentComposer({
     }, [sessionId]);
 
     useEffect(() => {
-        if (!sessionId) return;
+        let live = true;
+        void call<{ selfHosted: boolean }>("server_info").then(
+            (info) => void (live && setSelfHosted(info.selfHosted)),
+            () => {}, // no answer reads as hosted: the safe side to hide on
+        );
+        return () => void (live = false);
+    }, []);
+
+    useEffect(() => {
+        if (!sessionId || !selfHosted) return;
         let live = true;
         void call<string>("saturn_cwd", { sessionId })
             .then((d) => void (live && setCwd(d)))
@@ -128,35 +142,33 @@ export default function AgentComposer({
             .then((b) => void (live && setBranch(b)))
             .catch(() => void (live && setBranch("")));
         return () => void (live = false);
-    }, [sessionId]);
+    }, [sessionId, selfHosted]);
 
-    // `plugin:dialog|open` directly rather than @tauri-apps/plugin-dialog: the
-    // npm package is a wrapper over this one invoke, and `call` already is one.
-    // Returns null when the user cancels — leave the directory alone.
-    const pickCwd = useCallback(async () => {
-        if (!sessionId) return;
+    // picking a directory is typing a path on the server: the chip becomes an
+    // input, Enter saves, Escape or leaving it cancels. The server resolves and
+    // checks the path, so a bad one comes back as the chip's error.
+    const editCwd = () => {
         // the chip lives inside pickersRef, so the outside-click dismissal does
-        // not fire for it — and a popover left open behind a modal native panel
-        // reads as the app having hung
+        // not fire for it — close the popovers here instead
         setOpen(false);
         setEffortOpen(false);
         setCwdError("");
+        setCwdDraft(cwd);
+    };
+    const saveCwd = async (path: string) => {
+        setCwdDraft(null);
         try {
-            const picked = await call<string | null>("plugin:dialog|open", {
-                options: { directory: true, multiple: false, recursive: false },
-            });
-            if (typeof picked !== "string") return;
-            await call("saturn_set_cwd", { sessionId, cwd: picked });
+            await call("saturn_set_cwd", { sessionId, cwd: path });
             setCwd(await call<string>("saturn_cwd", { sessionId }));
             setBranch(await call<string>("saturn_branch", { sessionId }));
         } catch (err) {
             setCwdError(err instanceof Error ? err.message : "could not set the directory");
         }
-    }, [sessionId]);
+    };
 
     // the saved pick. Deliberately a mount effect rather than a lazy useState
-    // initializer: this page is prerendered by the static export, so reading
-    // localStorage during the first render would either crash the build or
+    // initializer: this page is also rendered on the server, so reading
+    // localStorage during the first render would either crash that render or
     // hydrate against different HTML. It lands one frame late, underneath the
     // composer's own 120ms .agent-enter-late entrance, so nothing is visible.
     useEffect(() => {
@@ -278,7 +290,7 @@ export default function AgentComposer({
                 and focuses it; the send is still the user's. */}
             {suggest && (
                 <div className={"flex flex-col gap-1.5 " + suggest}>
-                    {SUGGESTIONS.map((s) => (
+                    {SUGGESTIONS.filter((s) => selfHosted || s !== CWD_SUGGESTION).map((s) => (
                         <button
                             key={s}
                             type={"button"}
@@ -355,7 +367,7 @@ export default function AgentComposer({
                             (open ? "text-foreground" : "")
                         }
                     >
-                        <span>{shortName(selected?.name ?? model)}</span>
+                        <span className={"whitespace-nowrap"}>{shortName(selected?.name ?? model)}</span>
                         <span className={"shrink-0 overflow-hidden rounded-full"}>
                             <ModelLogo slug={model} name={selected?.name ?? model} size={16} />
                         </span>
@@ -554,23 +566,55 @@ export default function AgentComposer({
 
                     {/* working directory — same row as the model and effort chips,
                         pushed to the far right so it sits under the send button.
-                        `ml-auto` is what does that; nothing else in the row grows. */}
-                    <button
-                        type={"button"}
-                        onClick={() => void pickCwd()}
-                        disabled={!sessionId}
-                        title={cwdError || `${cwd || "…"} — click to choose a folder`}
-                        aria-label={`Working directory: ${cwd || "loading"}. Click to choose a folder.`}
-                        className={
-                            "ml-auto flex min-w-0 cursor-pointer items-center gap-1.5 rounded-lg px-2 py-1 " +
-                            "font-mono text-xs transition-colors hover:bg-foreground/5 hover:text-foreground " +
-                            "disabled:cursor-default disabled:opacity-40 " +
-                            (cwdError ? "text-red-400" : "text-gray-400")
-                        }
-                    >
-                        <Folder aria-hidden className={"h-3 w-3 shrink-0"} />
-                        <span className={"truncate"}>{cwd ? shortPath(cwd) : "…"}</span>
-                    </button>
+                        `ml-auto` is what does that; nothing else in the row grows,
+                        and hosted an empty spacer holds the send button there. */}
+                    {!selfHosted ? (
+                        <span aria-hidden className={"ml-auto"} />
+                    ) : cwdDraft !== null ? (
+                        <label
+                            className={
+                                "ml-auto flex min-w-0 items-center gap-1.5 rounded-lg bg-foreground/5 " +
+                                "px-2 py-1 font-mono text-xs text-foreground"
+                            }
+                        >
+                            <Folder aria-hidden className={"h-3 w-3 shrink-0"} />
+                            <input
+                                autoFocus
+                                value={cwdDraft}
+                                placeholder={"/absolute/path or ~/path"}
+                                aria-label={"Working directory on the server — Enter to save, Escape to cancel"}
+                                onChange={(e) => setCwdDraft(e.target.value)}
+                                onBlur={() => setCwdDraft(null)}
+                                onKeyDown={(e) => {
+                                    // Enter here must not submit the message form
+                                    if (e.key === "Enter") {
+                                        e.preventDefault();
+                                        void saveCwd(cwdDraft);
+                                    } else if (e.key === "Escape") {
+                                        setCwdDraft(null);
+                                    }
+                                }}
+                                className={"w-48 min-w-0 bg-transparent outline-none placeholder:text-gray-400"}
+                            />
+                        </label>
+                    ) : (
+                        <button
+                            type={"button"}
+                            onClick={editCwd}
+                            disabled={!sessionId}
+                            title={cwdError || `${cwd || "…"} — click to change the directory`}
+                            aria-label={`Working directory: ${cwd || "loading"}. ${cwdError ? `${cwdError}. ` : ""}Click to change it.`}
+                            className={
+                                "ml-auto flex min-w-0 cursor-pointer items-center gap-1.5 rounded-lg px-2 py-1 " +
+                                "font-mono text-xs transition-colors hover:bg-foreground/5 hover:text-foreground " +
+                                "disabled:cursor-default disabled:opacity-40 " +
+                                (cwdError ? "text-red-400" : "text-gray-400")
+                            }
+                        >
+                            <Folder aria-hidden className={"h-3 w-3 shrink-0"} />
+                            <span className={"truncate"}>{cwd ? shortPath(cwd) : "…"}</span>
+                        </button>
+                    )}
                     {streaming ? (
                         <button
                             type={"button"}
@@ -603,7 +647,7 @@ export default function AgentComposer({
             {/* the branch in that directory, subordinate to the chip above it —
                 a line the eye skips until it needs it. Absent entirely outside a
                 repository rather than shown empty: there is nothing to say. */}
-            {branch && (
+            {selfHosted && branch && (
                 <div
                     className={
                         "-mt-1 flex min-w-0 items-center justify-end gap-1.5 px-1 " +

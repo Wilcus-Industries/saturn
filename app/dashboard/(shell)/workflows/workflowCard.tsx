@@ -8,8 +8,8 @@ import { closeDesigner } from "./designer/openStore";
 import LinkSpinner from "./linkSpinner";
 import WorkflowModal from "./workflowModal";
 
-// exactly what `list_workflows` returns — the old LEFT JOIN LATERAL for the
-// newest run now happens in Rust, so the card no longer assembles a `lastRun`
+// exactly what `list_workflows` returns — the LEFT JOIN LATERAL for the
+// newest run happens on the server (lib/server/store.ts listWorkflowCards), so the card no longer assembles a `lastRun`
 export type CardRow = {
     id: string;
     name: string;
@@ -20,7 +20,7 @@ export type CardRow = {
     last_run_started_at: number | null;
 };
 
-// "3m ago" style; every timestamp crossing IPC is epoch ms, not a Date
+// "3m ago" style; every timestamp crossing the RPC seam is epoch ms, not a Date
 // (also used by the runs page and the memory store page)
 export function relativeTime(from: number, to = Date.now()): string {
     const seconds = Math.max(0, Math.floor((to - from) / 1000));
@@ -53,7 +53,7 @@ export default function WorkflowCard({
         >
             {/* stretched link keeps the whole card clickable without nesting the delete button in an anchor */}
             <Link
-                href={`/dashboard/workflows/designer/?id=${workflow.id}`}
+                href={`/dashboard/workflows/designer?id=${workflow.id}`}
                 aria-label={`Open ${workflow.name}`}
                 className={"absolute inset-0"}
             >
@@ -67,7 +67,7 @@ export default function WorkflowCard({
             <div className={"flex flex-wrap items-center gap-2"}>
                 {/* z-10 keeps the chip clickable above the card's stretched link */}
                 <Link
-                    href={`/dashboard/workflows/runs/?id=${workflow.id}`}
+                    href={`/dashboard/workflows/runs?id=${workflow.id}`}
                     className={`relative z-10 inline-flex items-center gap-1.5 rounded-full border
                         border-foreground/15 px-3 py-1 font-mono text-xs text-gray-400
                         transition-colors duration-200 hover:border-foreground/40

@@ -1,8 +1,9 @@
 // User registry: MCP servers and skills added in dashboard settings
 // (registry_entry table). Rows convert to workflow CatalogEntry nodes
 // keyed "mcp:<uuid>:*" / "skill:<uuid>" so the designer can render them.
-// Client-safe — the SQLite query and every mutation live in
-// src-tauri/src/registry.rs, reached over IPC (lib/ipc.tsx).
+// Client-safe — the SQL and every mutation live in lib/server/registry.ts
+// (reached over RPC, lib/ipc.tsx), which imports these helpers rather than
+// restating them.
 import { ALL_TOOLS } from "@/lib/agent";
 import { type CatalogEntry, type McpToolParam, valuePort } from "@/lib/workflow";
 
@@ -40,10 +41,11 @@ export type RegistryEntryRow = {
 
 export const MAX_MCP_TOOLS = 40;
 
-// Saturn Agent's own memory store, seeded by store.rs's SCHEMA and mirrored in
-// src-tauri/src/saturn.rs as MEMORY_ID. Rename, wipe and per-item delete all
-// stay allowed; only the store itself is undeletable (registry::delete_entry
-// refuses, so the UI hides the button rather than being the guard).
+// Saturn Agent's own memory store — the same id for every user, seeded per user
+// by lib/server/store.ts's seedUser and re-exported as saturn.MEMORY_ID. Rename,
+// wipe and per-item delete all stay allowed; only the store itself is
+// undeletable (registry.deleteEntry refuses, so the UI hides the button rather
+// than being the guard).
 export const SATURN_MEMORY_ID = "00000000-0000-4000-8000-000000000001";
 
 const userNodeKey = (kind: RegistryKind, id: string) => `${kind}:${id}`;
@@ -156,8 +158,8 @@ function toVariableEntry(row: RegistryEntryRow): CatalogEntry {
 // "session" port makes that agent's conversation persist across runs. NOT a
 // registry kind — chats are `saturn_session` rows with their own table and
 // CRUD — so this is a fourth source of catalog entries, merged into byKey
-// alongside CATALOG and buildUserCatalog. Mirrors src-tauri/src/saturn.rs's
-// session_catalog: change one, change both.
+// alongside CATALOG and buildUserCatalog. lib/server/saturn.ts's
+// sessionCatalog builds its entries with this function.
 export const sessionEntry = (id: string, name: string): CatalogEntry => ({
     key: `session:${id}`,
     label: name,

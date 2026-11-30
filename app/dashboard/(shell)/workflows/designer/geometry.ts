@@ -101,11 +101,16 @@ export const IF_H = IF_HEADER_H + IF_BODY_H;
 export const isModelEntry = (entry: CatalogEntry): boolean =>
     entry.category === "model" && !entry.missing;
 
-// event circles are the input-less event entries (schedule, legacy start);
-// extension event nodes carry per-config value inputs and render as generic
-// rectangles like integration actions
+// event circles are the event entries whose only port is the flow "out"
+// (schedule, legacy start). Every other event — the extension events with
+// per-config value inputs, and the input-less webhook, whose "payload" output
+// a circle has no place for — renders as a generic rectangle like an
+// integration action
 export const isEventEntry = (entry: CatalogEntry): boolean =>
-    entry.category === "events" && !entry.missing && entry.inputs.length === 0;
+    entry.category === "events" &&
+    !entry.missing &&
+    entry.inputs.length === 0 &&
+    entry.outputs.every((p) => p.kind === "flow");
 
 // the if node renders as a compact square (see IF_W/IF_H); only the real if
 // catalog entry, never a missing placeholder mapped to "logic"

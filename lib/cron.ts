@@ -29,9 +29,9 @@ function minuteStep(field: string): number | null {
 const FIELD_RANGES: [number, number][] = [[0, 59], [0, 23], [1, 31], [1, 12], [0, 6]];
 
 // the grammar the scheduler runs and the validator checks: per field `*` or a
-// plain in-range integer, plus `*/n` on the minute field. Port of runner.rs's
-// is_valid_cron — shared here so the designer, the validator and the
-// scheduler read one definition.
+// plain in-range integer, plus `*/n` on the minute field. Shared here so the
+// designer, the validator (lib/server/workflow.ts) and the scheduler
+// (lib/server/runner.ts) read one definition.
 export const isValidCron = (fields: string[]): boolean =>
     fields.length === 5 &&
     fields.every(
@@ -41,8 +41,8 @@ export const isValidCron = (fields: string[]): boolean =>
 // Does the cron fire at this instant? Evaluated against UTC fields — the
 // scheduler always has, whatever the server's or the user's zone. Plain AND
 // across all 5 fields: the standard dom/dow OR rule is deliberately skipped
-// because the builder never restricts both. Invalid cron never matches. Port of
-// runner.rs's cron_matches.
+// because the builder never restricts both. Invalid cron never matches. The
+// scheduler (lib/server/runner.ts) calls this every minute.
 export function cronMatches(cron: string, atMs: number): boolean {
     const fields = cron.trim().split(/\s+/);
     if (!isValidCron(fields)) return false;

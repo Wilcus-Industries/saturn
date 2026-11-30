@@ -15,7 +15,6 @@
 
 # next.js build output
 /.next/
-/out/
 
 # production
 /build
@@ -26,11 +25,6 @@
 
 # IDE
 .idea/
-
-# rust / tauri — the desktop backend, kept as the port's reference until the
-# web port is done
-/src-tauri/target/
-/src-tauri/gen/schemas/
 
 # claude session artifacts
 .claude/scheduled_tasks.lock

@@ -5,9 +5,9 @@ import ActionButton from "@/app/dashboard/actionButton";
 import Field from "@/app/dashboard/field";
 import { call } from "@/lib/ipc";
 
-// the Keychain-backed secrets on this page are the same form every time: a
-// password field, a clear checkbox that only exists once something is stored,
-// and a save. Write-only both ways — the value never comes back over IPC, so
+// the stored secrets on this page are the same form every time: a password
+// field, a clear checkbox that only exists once something is stored, and a
+// save. Write-only both ways — the value never comes back over the wire, so
 // blank means "keep" and there is nothing to prefill.
 export default function SecretForm({
     field,
@@ -30,8 +30,8 @@ export default function SecretForm({
             action={async (formData: FormData) => {
                 setError(null);
                 try {
-                    // Rust writes the value verbatim, so the trim happens here —
-                    // an accidental space must read as "keep", not overwrite
+                    // trimmed here as well as on the server — an accidental
+                    // space must read as "keep", not overwrite
                     await call(cmd, {
                         value: String(formData.get("value") ?? "").trim(),
                         clear: formData.get("clear") === "on",

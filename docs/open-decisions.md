@@ -8,7 +8,15 @@ decided and why.
 
 Line numbers drift; symbol and file names are the durable anchors.
 
-Three sections:
+**Sections 1–3 are the desktop era** (Tauri + Rust + SQLite, 2026-07). On
+2026-11-30 Saturn was ported to a multi-user web app — Next.js server, Postgres,
+better-auth — and **§4 records that port's decisions.** The desktop entries are
+kept, not rewritten: where the port superseded one, a **Superseded 2026-11-30**
+line under its heading says by what. Rust names in them (`foo::bar`, `*.rs`)
+refer to `src-tauri/`, which is deleted; the same words in camelCase are the
+`lib/server/*.ts` function that replaced each.
+
+Four sections:
 
 1. **Needs a call** — a product or design question with no obviously right
    answer. Nothing below is blocking today; each one has a live default that
@@ -19,6 +27,8 @@ Three sections:
    did not. Decided already; recorded so a future reader does not "fix" them.
 3. **Deferred work** — things that are just not built yet, and what unblocks
    them.
+4. **The web port (2026-11-30)** — what changed with the move to a hosted,
+   multi-user server, and what was deliberately not brought back.
 
 ---
 
@@ -120,6 +130,8 @@ gate the star poll behind a conditional GET of `/repos/{o}/{r}` and its
 
 ### 1.3 The http-request node — and now the MCP client — reach the local network
 
+**Superseded 2026-11-30 for hosted servers (§4.7).** The egress guard is back as `http.assertPublicUrl`, on the http-request node and every MCP/OAuth hop. Everything below still describes a self-hosted server (`SATURN_SELF_HOSTED=1`), where the guard is a no-op.
+
 `http::parse_request_url` checks the scheme and nothing else — private
 addresses, plain http and localhost all pass. This was your call, and the reason
 holds: on a single-user desktop app the graph is the user's own, and the node's
@@ -198,6 +210,8 @@ definitions, which was the actual exposure.
 
 ### 1.5 Does the TypeScript interpreter stay? — DECIDED: deleted
 
+**Still in force 2026-11-30.** The interpreter is TypeScript again (`lib/server/interpreter.ts`), but it is a port of the Rust, not the deleted oracle — `expected/` stays frozen and its only reader is `lib/server/interpreter.fixtures.test.ts` (49 cases now).
+
 **Decided 2026-07-25: it goes.** `fixtures/interpreter.ts` (811 lines) and
 `fixtures/run.mjs` (176) are deleted. `fixtures/cases/` and `fixtures/expected/`
 stay, and `src-tauri/src/interpreter/fixtures.rs` is now their only reader.
@@ -231,6 +245,8 @@ and stayed; `eventNodeKey` and `EXTENSIONS` stayed because
 `cargo test fixtures` is 47/47.
 
 ### 1.6 Model providers — DECIDED: a const table, editable origins
+
+**Superseded 2026-11-30 in part.** The OmniRoute provider, the editable origins (`setting` table, `set_provider_origin`) and per-provider keys described below never reached the code that was ported: the Rust had two `const` rows (OpenRouter, Claude Code) with Claude Code hardcoded on `127.0.0.1:8787`, and that is what `lib/server/providers.ts` has. Claude Code now exists only on a self-hosted server (§4.5). Memory search moved from FTS5 to a Postgres `tsvector` (§4.2). The probe-cache and `list_models` grouping decisions still hold.
 
 **Decided 2026-07-27.** Claude Code joined OpenRouter as a model provider, and
 OmniRoute (`github.com/diegosouzapw/OmniRoute`, a self-hosted gateway over ~290
@@ -345,6 +361,8 @@ so a machine running neither still waits 2s, not 2s per row.
 
 ### 1.7 The shell tool's boundary — DECIDED 2026-07-27: a seatbelt profile. **REVERSED 2026-07-31: there is no sandbox.**
 
+**Still in force, narrowed 2026-11-30 (§4.5):** the shell exists only on a self-hosted server, and there it runs as the *server's* OS user, not a desktop user — the Keychain discussion below is history; what it can read now includes the server's environment (`SATURN_SECRET_KEY`, `DATABASE_URL`).
+
 **The seatbelt is gone.** `bash.rs` hands the command to `/bin/sh -c` directly;
 `profile()`, `quoted()` and `SECRET_DIRS` are deleted, along with the four tests
 that covered them. Three reasons, all of them:
@@ -439,6 +457,8 @@ of this section.)*
 
 ### 1.7a The working directory is per session — DECIDED: 2026-07-28
 
+**Still in force, self-hosted only (§4.5).** There is no native folder picker in a browser: the composer's chip becomes a text field. Hosted, sessions have no working directory and `CLAUDE.md`/`AGENTS.md` are never read.
+
 The shell shipped with one workspace per install (`config.workspace`, default
 `~/Saturn`, a text field in settings). That was wrong on the first real use: the
 directory you are working in changes per conversation, and a text field is the
@@ -477,6 +497,8 @@ Decided. Listed so nobody "fixes" them into a regression.
 
 ### 2.1 `to_parameters` alphabetizes the JSON Schema sent to OpenRouter
 
+**Superseded 2026-11-30.** A JavaScript object keeps insertion order, so `openrouter.toParameters` sends the server's declaration order again; the divergence was a `serde_json` artefact.
+
 `serde_json::Map` is a `BTreeMap` — `preserve_order` is **not** enabled — so the
 tool schema the model reads has sorted keys where the TypeScript preserved
 declaration order.
@@ -514,6 +536,8 @@ latter dropped deliveries whenever an NTP step put the clock behind the stamp.
 
 ### 2.4 MCP redirect handling is stronger than the TypeScript
 
+**Still holds; the blocklist is back (§4.7).** `mcp.sendGuarded` re-checks every hop with both `parseRequestUrl` and `assertPublicUrl`. The address pin did not come back — DNS rebinding is the residual, marked `ponytail:` on `assertPublicUrl`.
+
 `node fetch` followed redirects internally, so `assertPublicHttpsUrl` only ever
 saw the first URL. The Rust follows redirects manually and re-parses every hop,
 strips `authorization`/`cookie` cross-origin, and caps the response body. These
@@ -523,6 +547,8 @@ only to hold an address the guard had validated, and there is nothing left to
 validate.
 
 ### 2.5 Smaller ones, all deliberate
+
+**Partly moot 2026-11-30.** The items about `serde`, `HashMap` order, the `Store` mutex and `to_lowercase()` described Rust mechanics that did not survive the port; the `mcp.sendGuarded` / `http.send` duplication and the credentials-in-URL item still hold.
 
 - `mcp::send_guarded` duplicates `http::send`'s redirect loop and the two have
   already drifted (`http.rs` clamps the per-hop timeout, `mcp.rs` does not). Its
@@ -563,6 +589,8 @@ validate.
   for a picker sort; accented names may order differently.
 
 ### 2.6 Dynamic route segments became query strings
+
+**Kept 2026-11-30, reason changed.** A server could serve dynamic segments now; the query-string routes stayed so no URL and no page changed in the port. Revisit freely.
 
 `output: "export"` prerenders every route at build time, so a segment whose values
 are user-created uuids cannot exist. The three that did were moved:
@@ -629,6 +657,8 @@ Revisit only if a page appears that renders something no command returns.
 
 ### 2.8 Security headers moved to the Tauri CSP
 
+**Superseded 2026-11-30.** The headers are back in `next.config.ts`'s `headers()` — CSP, `frame-ancestors 'none'`/`X-Frame-Options`, HSTS, `Referrer-Policy`, `Permissions-Policy`, `nosniff`.
+
 `next.config.ts`'s `headers()` is gone with the HTTP server. `frame-ancestors`,
 HSTS and `Referrer-Policy` have no meaning inside a WebView with no navigation
 surface; the CSP itself moves to `tauri.conf.json` `app.security.csp`, the only
@@ -675,6 +705,8 @@ mistaken for the backdrop.
 
 ### 3.1 Cold code, and what warms it
 
+**Moot 2026-11-30.** A record of the Rust build's `#[allow(dead_code)]` markers; the port did not carry callerless functions over.
+
 `cargo build` is warning-free and 3 `#[allow(dead_code)]` remain. Every one is
 a claim that something is legitimately unreachable; they are worth re-auditing
 at the end, because **the Phase C bug (a whole module built and never called)
@@ -689,6 +721,8 @@ be — a function called only from a branch that can never be true.**
 | `registry.rs` — `variable_id_from_sentinel` | 1 | stays cold; its consumer is TypeScript |
 
 ### 3.2 MCP OAuth cannot complete — DONE
+
+**Superseded 2026-11-30 (§4.8).** The loopback listener became a real redirect: `app/api/mcp/oauth/callback/route.ts`, with the pending half in-process, single-use and bound to the user. The two deferred items at the end still hold.
 
 **Closed 2026-07-26.** The redirect target is a loopback listener, which is what
 RFC 8252 §7.3 says a native app should have used all along — no local HTTP
@@ -758,6 +792,8 @@ and it fires on every close of the metadata modal.
 
 ### 3.7 `catalog.json` carries no `platform` — `requiredConfig` is now emitted
 
+**Closed 2026-11-30.** `events.ts` reads `platform` and `requiredConfig` straight from `lib/integrations.ts`'s `EXTENSION_EVENTS_BY_KEY`; there is no second table to drift.
+
 **Half closed.** `gen-catalog.mjs` now emits `requiredConfig` on both derived
 maps, which is how `workflow::validate_graph_strict` learns it without a
 hand-written table. `events.rs`'s `EventDescriptor.required` **stays** — it is
@@ -767,6 +803,8 @@ still come from `CATALOG` and `events_match_the_catalog` fails if the two
 disagree, so the remaining drift surface is the `required` lists alone.
 
 ### 3.8 `docs/` and `CLAUDE.md` described the hosted product — DONE
+
+**Done again 2026-11-30** for the web port — `CLAUDE.md`, every `docs/` file, `README.md`, `fixtures/README.md` and the verify skill were rewritten against `lib/server/`. The module header comments are the durable location now, as the `//!` headers were.
 
 **Closed 2026-07-25.** `CLAUDE.md` and all five surviving subsystem docs were
 rewritten against the code. `docs/auth-billing.md` and `docs/mcp-server.md` were
@@ -951,6 +989,8 @@ reads compacted windows but cannot make one, so that path stays bounded by the
 
 ### 3.11 Signing, notarization and auto-update are cut from v1
 
+**Moot 2026-11-30.** There is no app bundle; the login item (`set_autostart`) went with it.
+
 `tauri build` produces an **unsigned, un-notarized** `Saturn.app`. On this machine
 that costs one right-click → Open the first time, and nothing after. It is not a
 shortcut that has to be undone later: signing is a build-time identity and a
@@ -971,6 +1011,8 @@ Two consequences worth knowing before they surprise someone:
   in `/Applications` is a legitimate thing to run, so any check would be guessing.
 
 ### 3.12 Both icons are generated, and the sources are the thing to edit
+
+**Moot 2026-11-30.** `src-tauri/icons/` is gone. `app/icon.png` is still the favicon and the source of truth for the mark.
 
 Everything under `src-tauri/icons/` except `source/` is derived, and the next
 `npx tauri icon` will overwrite all of it without asking.
@@ -1011,3 +1053,268 @@ Two constraints that are easy to violate by "fixing" the files:
 Non-macOS output from `npx tauri icon` (`icon.ico`, the `Square*Logo` set,
 `android/`, `ios/`) is deleted rather than committed. v1 is macOS only, so those
 files would only ever be stale copies of an icon nobody regenerates.
+
+---
+
+## 4. The web port (2026-11-30)
+
+Saturn moved from a single-user Tauri desktop app to a multi-user web app: one
+long-lived Next.js server, better-auth, Postgres. Every `src-tauri/src/<mod>.rs`
+became `lib/server/<mod>.ts`, ported branch for branch; command names, argument
+names and returned JSON stayed the Tauri ones, so the pages barely moved. The
+pre-pivot hosted app (commit `44d7bb7`) was the reference for the hosted shape —
+tenancy, the egress guard, the OAuth callback, the webhook route — but where it
+and the Rust disagreed on behaviour, the Rust won. These are the calls the port
+made.
+
+### 4.1 Postgres, not SQLite
+
+A server many accounts share needs concurrent writers and a database better-auth
+supports; a file behind one `Mutex` was a single-user answer. One `pg` Pool
+(`lib/server/db.ts`), raw SQL, no ORM, the whole schema in one idempotent
+`db/schema.sql` applied by `npm run db:migrate`. No migration machinery yet,
+because no deployed database exists: until one does, a schema change is an edit
+to that file, and the first change after a real deployment needs an
+`alter table … add column if not exists` there instead.
+
+Translation rules that held everywhere: `?1` → `$1`; ids are uuids from
+`crypto.randomUUID()` (the one exception is `saturn_message.id`, an identity
+column, because messages are ordered by it and a summary's `parts.upto` is a
+watermark on it); timestamps stay `bigint` epoch milliseconds, parsed to `number`
+by `db.ts` so the wire shapes are the JSON numbers the Rust serialized; JSON
+columns are `jsonb`. The vec0 → FTS5 migration, `Store::open`, the mutex and
+`saturn::init`'s separate table creation were desktop mechanics and are gone.
+
+### 4.2 Memory search: a `tsvector`, not FTS5 — and what recall changed
+
+Postgres has no FTS5, and the decision of §1.6 — lexical search, no embedding
+call, no key — still stands, so `memory_item` carries a generated
+`tsvector` column under a GIN index. The intent was to reproduce FTS5's semantics
+(OR of sanitized terms, best first, scoped to one store), and most of it is
+reproduced:
+
+- **Tokenizing is the same.** `to_tsvector('simple', …)` over the content with
+  every non-alphanumeric run blanked out is FTS5's default `unicode61` split:
+  lowercased alphanumeric runs, no stemming, no stop words. (`'english'` would
+  stem and drop stop words, which FTS5 never did; without the blanking, the pg
+  parser keeps `api.example.com` or `me@x.io` as one lexeme and "example" would
+  not find it.) `memory.ftsQuery` splits the query the same way and ORs the terms.
+- **Accents are no longer folded.** `unicode61` folded diacritics; `'simple'` does
+  not, so "cafe" no longer finds "café".
+- **Ranking is `ts_rank(tsv, q, 1)`, not BM25.** Term frequency, divided by
+  1 + log of the item's length — but **no inverse document frequency**, so a rare
+  term no longer outweighs a common one: a query of "deploy the staging cluster"
+  ranks an item that says "the" a lot about as well as one that says "staging".
+  Ties go oldest first, which is the order FTS5 left them in.
+
+Accepted for the same reason §1.6 accepted BM25 over embeddings: a store of short
+notes, queried by a model that is told to name the terms it expects. If recall is
+missed, `unaccent` and a hand-rolled IDF weighting are the next steps, before any
+embedding.
+
+`MAX_MEMORY_ITEMS = 2000` per store **came back**. The desktop dropped it because
+a store was the user's own file; on a shared database an uncapped store is a
+storage-abuse vector.
+
+### 4.3 Per-user tenancy, and the fixed-id seeded rows
+
+Every app table carries `user_id text not null references "user"(id) on delete
+cascade`, and every statement on one filters or inserts it — a query without
+`user_id` is a bug unless a comment on it says why. Three such comments exist,
+and they are the whole list: `events.getEventSubscriptions` and
+`runner.scheduledWorkflows` (one loop serves every user, each row carries its
+owner, and its run executes as that owner) and `inbound.deliverWebhook` (the
+caller is not signed in; the secret is the credential). Ids from a client are
+checked against the caller, so another user's id reads exactly like an unknown
+one — "Not found", never "Forbidden", which would confirm it exists.
+
+There is no row-level security: the filter is in each statement, which is what
+reviewers and the per-user tests check.
+
+**The two seeded rows keep their fixed ids for every user** — `saturn.MEMORY_ID`
+(`…0001`) and `saturn.TOOLS_ID` (`…0002`) — because graphs, prompts and the
+client (`SATURN_MEMORY_ID`) name them. That is why `registry_entry`'s primary key
+is `(user_id, id)` and `memory_item`'s store FK is `(user_id, entry_id)`: an id
+alone identifies nothing. `store.seedUser` inserts both with `on conflict do
+nothing`, called by `requireUser()` the first time it sees a user in a process (a
+`ponytail:` set that grows by one id per user).
+
+In-process state that the desktop kept as one global became per user: the
+test-run cancel (one `AbortController` per user, `commands.ts`) and the event bus
+(`bus.emit(userId, …)` reaches only that user's streams). State keyed by a
+globally unique id — a session's cancel signal and turn claim, a workflow's
+in-flight flag — stays keyed by it, after the caller's ownership was checked.
+
+### 4.4 Secrets: the `secret` table, not the Keychain
+
+`secrets.ts` keeps the same interface and the same two rules — write-only,
+nothing outlives its owner — over a `(user_id, account)` table whose values are
+sealed with AES-256-GCM under `SATURN_SECRET_KEY`, with the user id and account
+name bound in as additional authenticated data. The account names are the
+desktop's Keychain account names, unchanged.
+
+There is no key id and no rotation path: changing or losing the key makes every
+stored secret unreadable (each read fails to open), and the users must re-enter
+them. Add a key-version prefix to the stored layout before the first rotation is
+ever needed — the layout is a stored-data format.
+
+### 4.5 `SATURN_SELF_HOSTED` instead of a sandbox
+
+The desktop's shell ran with the user's own privileges, on the user's own
+machine, behind a grant (§1.7). On a server strangers can sign up to, the same
+tool is remote code execution. Two ways out: put the shell back in a sandbox
+(containers, the pre-pivot product's podman, a jailed user), or don't offer it.
+The port does not offer it — unless the operator says, with one flag, that they
+trust every account with the host machine.
+
+`env.selfHosted` (`SATURN_SELF_HOSTED=1`) unlocks exactly:
+
+| capability | hosted (default) | self-hosted |
+|---|---|---|
+| `run_command`, the session cwd, `CLAUDE.md`/`AGENTS.md` loading, `saturn_branch` | absent from the surface, refused by `dispatch` and by `bash.run`; cwd commands refuse or return `""`; the prompt never mentions a directory | as the desktop |
+| Claude Code (`claude-code/…`, loopback) | not listed, not probed; a graph naming one fails "not available on this server" | listed and probed |
+| private-network fetches | refused by `assertPublicUrl` on every hop (§4.7) | allowed — scheme-only, as the desktop |
+| sign-up | open | **closed once one user exists** |
+
+The last row is what makes the flag safe to have at all: the first account owns
+the instance, and nobody else can create one (`lib/auth.ts`, a
+`user.create.before` hook). The check is count-then-insert, so two sign-ups racing
+the very first one can both get in — a `ponytail:` comment names the advisory lock
+that would close it.
+
+Importing a skill by server path went in **both** modes: `import_skill` takes
+`{ filename, text }` and the browser reads the file. A server must not read paths
+a user names even when it trusts them, because the path is the server's
+filesystem, not theirs.
+
+Not taken: a sandbox. It would have been the larger change, and the desktop's own
+history (§1.7) is that a sandbox the operator has to reason about is worth less
+than a boundary that is simply the absence of the tool. If hosted users ever need
+a shell, a per-user container is the shape, not a deny-list.
+
+### 4.6 One long-lived process, and the in-process state it relies on
+
+Saturn runs as **one** `next start` process, never serverless and never two
+replicas. That is an invariant, not an accident; the port leans on it:
+
+- the event bus (`bus.ts`): an emit reaches only the `/api/events` streams held by
+  the same process. No broker;
+- the subscription-feed cache and its change listeners (`events.ts`);
+- the MCP OAuth pending map (`inbound.ts`) — a callback landing on another
+  process would find no state;
+- turn claims and per-session cancel signals (`saturn.ts`), the per-user test-run
+  controllers (`commands.ts`), the scheduler's in-flight set (`runner.ts`), the
+  MCP token-refresh single-flight (`registry.ts`), the webhook rate windows
+  (`inbound.ts`), the provider probe and model-list caches;
+- the four background loops: a second process would open a second Discord Gateway
+  socket per bot and a second Telegram consumer per token (409s, stolen updates).
+  The cron claim is a database `UPDATE`, so cron alone would survive two
+  processes — nothing else would.
+
+State that both the background loops and the route handlers touch lives on
+`globalThis`, because Next bundles `instrumentation.ts` apart from the route
+handlers and `next dev` re-evaluates modules on edit; a module-level `Map` there
+would silently become two. The webhook rate windows, the scheduler's in-flight set
+and the probe and model-list caches are module-level: each is touched from one
+side only, or is a cache a second copy of which costs one extra fetch.
+
+A restart loses all of it: a turn or test run in flight stops (its
+`workflow_run` row stays `running`), a pending OAuth flow fails "Authorization
+state did not match", rate windows reset. That is the accepted price of no
+broker. If Saturn ever needs a second instance, each item above needs a shared
+home (Postgres `LISTEN/NOTIFY` for the bus, a table for the pending map and
+claims) and the transports need leader election — that is a project, not a flag.
+
+### 4.7 The egress guard returns
+
+§1.3 deleted the blocklist because on a desktop every URL was the user's own. On
+a hosted server a URL comes from an untrusted account, so `http.assertPublicUrl`
+is back: it resolves the host and refuses loopback, RFC 1918, link-local
+(cloud metadata included), CGNAT, unique-local, multicast and the other
+special-use ranges, for an IP literal or every address a name resolves to. It runs
+after `parseRequestUrl`, **on the first hop and on every redirect**, for the
+http-request node and for every MCP and OAuth hop — including the endpoints a
+server's metadata hands back, the half of §1.3's "narrow version" that mattered.
+`mcp.sendGuarded` is still the one fetch site in `mcp.ts`.
+
+It is not applied where nothing user-chosen picks the destination: the model
+providers (fixed `const` URLs), the Discord/Telegram senders (fixed hosts,
+charset-checked paths), the GitHub poller and the transports.
+
+Residual, accepted: **DNS rebinding.** `fetch` resolves the name again, so a host
+that answers public to the check and private a moment later gets through. The fix
+— pinning the checked address into the connection with an undici dispatcher — is
+a `ponytail:` comment on `assertPublicUrl`.
+
+Self-hosted, the guard is a no-op and §1.3 applies unchanged.
+
+### 4.8 Inbound HTTP: the webhook route and the OAuth callback
+
+A server has a public address, so two doors the desktop could not have came
+back, in the shape `44d7bb7` had them:
+
+- **`POST /api/hooks/<workflowId>/<secret>`** for `event:webhook`. The secret is
+  per workflow, on the `workflow` row (null until the designer first asks), and
+  rotatable from the popover. Every verification failure is the same 404; the
+  compare is constant-time; a per-workflow rate limit (60/min) counts only
+  *after* the secret verifies — the old route counted before, which let a stranger
+  flooding wrong secrets lock out the real caller. A verified delivery answers 202
+  and runs fire-and-forget as the owner. The payload envelope
+  (`{ method, contentType, query, body, receivedAt }`) has one builder,
+  `inbound.webhookPayload`, which the designer's test-run sample also uses — the
+  `""` §1.4 settled for is gone.
+- **`GET /api/mcp/oauth/callback`** replaced §3.2's loopback listener. The flow is
+  split at the redirect: `beginMcpConnect` parks the PKCE verifier and client
+  credentials in-process under the `state`, and `finishMcpConnect` redeems it
+  once, only for the user who began it, within five minutes, and only if the
+  entry still points at the same server. The result returns to settings as
+  `?connected=` / `?connect_error=`, never a token or code in a URL.
+
+The browser navigates to `authorizeUrl` in Saturn's own origin, and the endpoint
+comes from the MCP server's metadata, so `mcp.buildAuthorizeUrl` refuses any
+scheme but http(s) (a `javascript:` endpoint would run as the signed-in user);
+`settings/connectButton.tsx` checks the same before navigating.
+
+### 4.9 What the pre-pivot hosted product had that the port did not restore
+
+Deliberately out of scope — each was decommissioned with the desktop pivot and
+nothing in the web port needs it:
+
+- **Stripe, plans, tiers and credits.** BYOK only: each user stores their own
+  OpenRouter key, nothing is metered, and there is no platform key. The billing UI
+  went with them.
+- **The hosted `/mcp` server** (Saturn exposing its own tools to outside MCP
+  clients). Saturn Agent's tools are internal (`saturn.dispatch`); exposing them
+  needs its own auth story.
+- **Podman sandboxes.** Replaced by not offering the shell when hosted (§4.5).
+- **The GitHub App** and its HMAC-verified webhook. GitHub events stay a poller
+  with a per-user PAT (`docs/integrations.md`), which needs no app registration.
+- **The marketing site.** `/` redirects into the app.
+
+### 4.10 Not built yet
+
+- **Rate limiting and quotas.** The only limits are better-auth's own in-memory
+  limiter on `/api/auth/*` (its default, on in production only, per IP) and the
+  webhook's per-workflow 60/min. RPC calls, test runs, Saturn turns and MCP calls
+  are unmetered per user; storage is bounded only by the per-kind registry caps,
+  the memory-store cap and per-row caps — `workflow_run` is never pruned; there is
+  no global cap on concurrent scheduled runs (`ponytail:` in
+  `runner.runDueWorkflows`); every PAT-less GitHub watch shares the server IP's
+  anonymous budget (`ponytail:` in `github.ts`). A model call spends the user's own
+  key, which is what makes this tolerable for now.
+- **Email.** No email verification (`emailVerified` stays false and nothing reads
+  it) and no password-reset mail: better-auth's email+password runs with neither
+  sender configured. A user who forgets their password needs the operator. There
+  is no account-deletion UI either; deleting the `"user"` row cascades everything
+  the account owned, secrets included.
+- **A whole-run timeout** (§3.4) and **re-compaction inside a turn** (§3.9) are
+  unchanged by the port.
+
+### 4.11 Desktop features that went with the window
+
+`autostart_enabled` / `set_autostart` (a macOS login item), the tray, closing to
+hide, `tauri-plugin-single-instance` (its job — one writer against one database —
+is now the one-process rule of §4.6), the native folder picker (a text field,
+§1.7a), `import_skill` by path (a file upload, §4.5), and the opener plugin
+(transcript links are `<a target=_blank rel="noopener noreferrer">`, http(s)
+only). Fonts, CSP and headers moved back into Next (`next.config.ts`).

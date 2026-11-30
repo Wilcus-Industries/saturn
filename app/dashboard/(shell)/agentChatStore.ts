@@ -1,12 +1,12 @@
 "use client";
 
-// The Saturn Agent conversations live OUTSIDE React, in module state. Rust owns
-// the stream now — `saturn_send` spawns a thread that keeps writing whether or
-// not a component is mounted — so this is no longer here to keep a fetch alive.
-// It survives for four reasons:
+// The Saturn Agent conversations live OUTSIDE React, in module state. The server
+// owns the stream — `saturn_send` starts a turn that keeps emitting whether or
+// not a component is mounted — so this is not here to keep a fetch alive. It
+// survives for four reasons:
 //
-//   1. It is the only sink a module-scope Tauri listener can write to. The
-//      `saturn-delta` listeners are registered once for the life of the process
+//   1. It is the only sink a module-scope event listener can write to. The
+//      `saturn-delta` listeners are registered once for the life of the page
 //      and never unlistened; they need somewhere to put frames that outlives
 //      every mount.
 //   2. It holds the handoff one-shot (`requestHandoff`/`takeHandoff`) across the
@@ -18,13 +18,13 @@
 // KEYED BY SESSION, and that is the point. One `messages`/`streaming` pair for N
 // sessions meant switching chats mid-turn dropped every remaining frame on the
 // floor: the deltas stopped matching the visible id, the partial reply is in no
-// database (Rust appends the assistant row once, after the turn), and switching
-// back left `patchLast` staring at a `user` row it refuses to touch. A slot per
-// session is what makes "the turn keeps running" true on screen and not just in
-// Rust.
+// database (the server appends the assistant row once, after the turn), and
+// switching back left `patchLast` staring at a `user` row it refuses to touch. A
+// slot per session is what makes "the turn keeps running" true on screen and not
+// just on the server.
 //
-// The transcript itself is persistent — it lives in `saturn_message` and Rust
-// appends to it. These are caches of one window each, not the record.
+// The transcript itself is persistent — it lives in `saturn_message` and the
+// server appends to it. These are caches of one window each, not the record.
 
 import { call, callVoid, onEvent } from "@/lib/ipc";
 
@@ -55,14 +55,14 @@ type Assistant = Extract<ChatMessage, { role: "assistant" }>;
 /// the one streaming.
 type Slot = { messages: ChatMessage[]; streaming: boolean; draft: string };
 
-// ponytail: one slot per session VISITED this process, never evicted — a stale
+// ponytail: one slot per session VISITED in this page load, never evicted — a stale
 // slot for a deleted session is a few KB that nothing renders. Bound it if a
 // session list ever gets big enough for that to matter.
 const slots = new Map<string, Slot>();
 // sessions whose turn landed while the user was reading a different chat — the
 // switcher's green glyph, cleared the moment that chat is opened.
 //
-// ponytail: process-lifetime and never evicted, same looseness as `slots` — a
+// ponytail: page-lifetime and never evicted, same looseness as `slots` — a
 // deleted session's stale id is a string nothing renders. One gap by design:
 // the store's `sessionId` stays set while the designer panel has the chat, so a
 // turn finishing there reads as visited rather than going green.
@@ -228,15 +228,19 @@ function apply(sid: string, t: string, d: string) {
     }
 }
 
-// Registered once, for the life of the process, and deliberately never
+// Registered once, for the life of the page, and deliberately never
 // unlistened: a turn started here must keep landing while the chat is unmounted
 // by the dashboard ⇄ designer navigation, and while the user is reading a
 // different chat entirely. Frames are routed to their OWN session's slot; the
 // having-a-slot test is what stops a `saturn-agent` node run materializing a
 // chat the user never opened.
 //
-// The window guard is for the static export's prerender pass, which evaluates
-// this module in Node — Tauri's `listen` reaches for `window` at import.
+// The window guard is for the server render, which evaluates this client module
+// in Node: `onEvent` opens an EventSource on its first listener, and Node has
+// none.
+// ponytail: frames sent while the stream is down are lost (lib/ipc.tsx replays
+// only `data-changed`), so a dropped `saturn-done` leaves the chat streaming
+// until a reload; refetch the open session's messages on reconnect if it bites.
 if (typeof window !== "undefined") {
     void onEvent<{ sessionId?: string; t?: string; d?: string }>("saturn-delta", (f) => {
         const id = f.sessionId;
@@ -306,15 +310,15 @@ export async function send(
     reasoning: string,
     workflowId?: string,
 ): Promise<void> {
-    // read once: the user may switch chats before the invoke resolves, and every
+    // read once: the user may switch chats before the call resolves, and every
     // write below belongs to the session the message was typed in
     const id = sessionId;
     if (!id) return;
     const s = slot(id);
     if (s.streaming) return;
 
-    // the user turn and the empty assistant the deltas will fill. Rust appends
-    // both to `saturn_message` itself — this is the optimistic echo, not the record.
+    // the user turn and the empty assistant the deltas will fill. The server
+    // appends both to `saturn_message` itself — this is the optimistic echo, not the record.
     s.messages = [...s.messages, { role: "user", content: text }, { role: "assistant", parts: [] }];
     s.streaming = true;
     emit();
@@ -322,14 +326,14 @@ export async function send(
     try {
         await call("saturn_send", { sessionId: id, model, reasoning, text, workflowId });
     } catch (err) {
-        // the spawn itself failed, so no `saturn-done` is coming — clear here
+        // the turn never started, so no `saturn-done` is coming — clear here
         patchLast(id, (m) => void (m.error = err instanceof Error ? err.message : String(err)));
         s.streaming = false;
         emit();
     }
 }
 
-// cooperative — Rust unwinds the turn between socket reads and tool calls, then
+// cooperative — the server unwinds the turn between stream reads and tool calls, then
 // emits `saturn-done`, which is what actually clears `streaming`. Per session:
 // two chats can stream at once, so a global stop would kill the wrong turn.
 export const stop = () => callVoid("saturn_stop", { sessionId });

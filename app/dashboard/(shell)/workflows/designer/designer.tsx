@@ -48,6 +48,7 @@ import type {
     OpenSystemHandler,
     OpenToolsHandler,
     OpenVariableHandler,
+    OpenWebhookHandler,
     PortPointerDownHandler,
 } from "./node";
 import ChipInfoPopover from "./chipInfoPopover";
@@ -60,8 +61,9 @@ import PathPicker, { type PickerSample } from "./pathPicker";
 import Toolbox from "./toolbox";
 import Topbar from "./topbar";
 import VariableModal, { type VariableRow } from "./variableModal";
+import WebhookPopover from "./webhookPopover";
 
-// don't JSON.parse arbitrarily huge samples for the path picker. Rust caps
+// don't JSON.parse arbitrarily huge samples for the path picker. The server caps
 // `run-value` text at exactly this many UTF-16 units with no truncation marker,
 // so a sample AT the cap is one that was cut and would fail to parse — hence
 // the `>=` at the use site, not `>`.
@@ -128,6 +130,7 @@ export default function Designer({
     variables,
     models,
     githubLinked,
+    selfHosted,
     onRegistryChange,
 }: {
     // this designer is the surface the user is looking at. False means the host
@@ -150,6 +153,8 @@ export default function Designer({
     // is not polled at all without one, so it also greys that chip out and warns
     // on an already-placed star node.
     githubLinked: boolean;
+    // server_info's flag: only a self-hosted server can have local providers
+    selfHosted: boolean;
     // the variable modal writes to the registry; the page owns that fetch
     onRegistryChange: () => void;
 }) {
@@ -191,10 +196,10 @@ export default function Designer({
     // per settled edit is cheap. Suppressed on an empty graph so a fresh
     // workflow doesn't nag ("no event node") before anything is placed.
     //
-    // Rust owns the rules (src-tauri/src/workflow.rs validate_graph_strict) and
+    // The server owns the rules (lib/server/workflow.ts validateGraph) and
     // rebuilds byKey from the database itself — catalog + registry — so the
     // designer and the run pipeline cannot disagree about the same graph. That
-    // is also why githubLinked isn't sent: the command reads the Keychain.
+    // is also why githubLinked isn't sent: the command checks the stored PAT.
     const deferredGraph = useDeferredValue(present);
     const [validated, setValidated] = useState<ValidationIssue[]>([]);
     useEffect(() => {
@@ -298,15 +303,15 @@ export default function Designer({
     }, [workflow.id, openNonce]);
 
     // the agent saved a graph for THIS workflow: adopt it as one undo step and
-    // mark it saved (Rust already persisted it, so the autosave must not
+    // mark it saved (the server already persisted it, so the autosave must not
     // immediately write it back). Unsaved canvas edits are clobbered — Cmd+Z
     // recovers them, because replaceGraph pushes the current present onto the
     // undo stack. Stable: the memoized Node never sees it, but AgentChat's
     // graph subscription depends on it.
     const handleAgentGraph = useCallback(
         (graph: unknown) => {
-            // shape-checked in Rust before the frame is emitted — save_graph runs
-            // validate_graph_strict and store::set_graph's check_graph (the port
+            // shape-checked on the server before the frame is emitted — save_graph
+            // runs validateGraphStrict and store.setGraph's checkGraph (the port
             // of the old isWorkflowGraph), which is why there is no second
             // validator here. This only proves something arrived.
             const g = graph as WorkflowGraph | null;
@@ -398,13 +403,13 @@ export default function Designer({
         for (const un of runListenersRef.current) un();
         runListenersRef.current = [];
     }, []);
-    // unmounted flag, the same shape useAsync uses for its listen(): the run
-    // lives in Rust and outlives this component, so both the listen() handles
-    // and the launch itself can land after "← workflows" and must be undone.
+    // unmounted flag, the same shape useAsync uses for its onEvent(): the run
+    // lives on the server and outlives this component, so both the onEvent()
+    // handles and the launch itself can land after an unmount and must be undone.
     const deadRef = useRef(false);
 
     const runGraph = async () => {
-        if (running) return; // the Rust stop flag is process-wide: one run at a time
+        if (running) return; // the server keeps one test run per user: one at a time
         setRunning(true);
         setConsoleLines([]);
         samplesRef.current = new Map();
@@ -415,6 +420,9 @@ export default function Designer({
         // would latch onto a background run that spoke first and then discard
         // every line of this one. `trigger` is on the payload for exactly this,
         // and only one manual run can be in flight (the guard above).
+        // ponytail: two tabs of one user test-running at once both read as
+        // "manual" and can end each other's listening; have test_run return a
+        // run id if that ever matters.
         const mine = (e: { trigger: string }) => e.trigger === "manual";
         // whether an error line already reached the console — read by
         // run-finished, which repeats that same text in its `error` field
@@ -441,34 +449,34 @@ export default function Designer({
                 ),
                 onEvent<{ trigger: string; status: string; error: string }>("run-finished", (r) => {
                     if (!mine(r)) return;
-                    // a panic in the run thread kills the log sender, so the
-                    // console never saw the failure and this payload is the only
+                    // a run that throws before it can log (test_run's catch)
+                    // never reached the console, and this payload is the only
                     // witness to it. An ordinary failed run already streamed its
                     // error line — `error` IS that line — so don't print twice.
-                    // (`error` is already a whole message — "run failed" for a
-                    // panic — so it goes on the console verbatim, unprefixed)
+                    // (`error` is already a whole message, so it goes on the
+                    // console verbatim, unprefixed)
                     if (r.status === "error" && !sawError) {
                         emit({ kind: "error", text: r.error || "run failed" });
                     }
                     finish();
                 }),
             ]);
-            // listen() is an IPC round-trip: unmounted while it was in flight,
+            // onEvent() waits for the event stream to open: unmounted meanwhile,
             // these handles land on a dead component and nothing will drop them
             if (deadRef.current) {
                 for (const un of handles) un();
                 return;
             }
             runListenersRef.current = handles;
-            // test_run executes the SAVED graph — Rust re-reads the row — so a
+            // test_run executes the SAVED graph — the server re-reads the row — so a
             // change still inside the autosave debounce has to land first, or
             // the user tests nodes that aren't on screen any more
             if (present !== savedGraph) {
                 await call("save_workflow", { id: workflow.id, graph: present });
                 setSavedGraph(present);
             }
-            // Rust seeds each platform event node with its canned sample
-            // payload (events::sample_payload, built by the transports' own
+            // the server seeds each platform event node with its canned sample
+            // payload (events.samplePayload, built by the transports' own
             // payload builders), so a payload → extract chain runs against
             // realistic data with no second sample living here.
             await call("test_run", {
@@ -486,7 +494,7 @@ export default function Designer({
             finish();
         }
     };
-    // real cancellation: the Rust interpreter checks its flag between steps and
+    // real cancellation: the interpreter checks its signal between steps and
     // lands the run with a "run stopped" error line, which ends it via run-finished
     const stopRun = () => callVoid("stop_run");
 
@@ -888,6 +896,11 @@ export default function Designer({
         if (entry) setInfoView({ anchor, entry });
     }, []);
 
+    // event:webhook URL popover: read-only as far as the graph goes (the secret
+    // is on the workflow row), so no undo coalescing — like the info popover
+    const [webhookAnchor, setWebhookAnchor] = useState<{ x: number; y: number } | null>(null);
+    const openWebhook: OpenWebhookHandler = useCallback((anchor) => setWebhookAnchor(anchor), []);
+
     // secret-variable edit modal, lifted out of the toolbox so a variable node
     // on the canvas can open it too. "new" (toolbox +add) / a row (toolbox edit
     // or a canvas node click) / null closed. A canvas click resolves the row by
@@ -962,14 +975,29 @@ export default function Designer({
             if (graphRef.current !== savedGraphRef.current) {
                 callVoid("save_workflow", { id: workflow.id, graph: graphRef.current });
             }
-            // a run may still be streaming, and it lives in Rust — dropping the
-            // listeners alone leaves it running, so reopening the workflow and
-            // hitting ▶ would interleave two "manual" runs into one console
-            // (and share one ■, since the Rust stop flag is process-wide)
+            // a run may still be streaming, and it lives on the server — dropping
+            // the listeners alone leaves it running, so reopening the workflow
+            // and hitting ▶ would interleave two "manual" runs into one console
+            // (and share one ■, since the server's stop is per user, not per run)
             if (runListenersRef.current.length) callVoid("stop_run");
             stopListening();
         };
     }, [workflow.id, flushNudge, stopListening]);
+
+    // closing or reloading the tab unmounts nothing, so the flush above never
+    // runs: do the same two things on pagehide (callVoid's keepalive is what
+    // lets them leave a dying page). Not gated on `active` — a hidden designer
+    // still holds unsaved edits.
+    useEffect(() => {
+        const onHide = () => {
+            if (graphRef.current !== savedGraphRef.current) {
+                callVoid("save_workflow", { id: workflow.id, graph: graphRef.current });
+            }
+            if (runListenersRef.current.length) callVoid("stop_run");
+        };
+        window.addEventListener("pagehide", onHide);
+        return () => window.removeEventListener("pagehide", onHide);
+    }, [workflow.id]);
 
     // warn before leaving with unsaved changes
     useEffect(() => {
@@ -1076,6 +1104,7 @@ export default function Designer({
                 else if (toolsEdit) closeTools();
                 else if (systemEdit) closeSystem();
                 else if (infoView) setInfoView(null);
+                else if (webhookAnchor) setWebhookAnchor(null);
                 else if (picker) setPicker(null);
                 else if (pendingDrag) {
                     setPendingDrag(null);
@@ -1115,6 +1144,7 @@ export default function Designer({
                     variables={variables}
                     models={models}
                     githubLinked={githubLinked}
+                    selfHosted={selfHosted}
                     hasEvent={events.length > 0}
                     onSpawnStart={(key, x, y, preset) =>
                         setSpawn({ key, x, y, config: preset?.config, label: preset?.label })
@@ -1143,6 +1173,7 @@ export default function Designer({
                     onPortPointerDown={startEdgeDrag}
                     onOpenPicker={openPicker}
                     onOpenCron={openCron}
+                    onOpenWebhook={openWebhook}
                     onOpenTools={openTools}
                     onOpenInfo={openInfo}
                     onOpenVariable={openVariable}
@@ -1211,6 +1242,14 @@ export default function Designer({
                     anchor={infoView.anchor}
                     entry={infoView.entry}
                     onClose={() => setInfoView(null)}
+                />
+            )}
+
+            {webhookAnchor && (
+                <WebhookPopover
+                    anchor={webhookAnchor}
+                    workflowId={workflow.id}
+                    onClose={() => setWebhookAnchor(null)}
                 />
             )}
 

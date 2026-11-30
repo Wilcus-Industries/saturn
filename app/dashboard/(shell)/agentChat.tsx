@@ -188,12 +188,17 @@ const toToolPart = (p: ToolCallMessagePartProps): ToolPart => ({
     result: typeof p.result === "string" ? p.result : undefined,
 });
 
-// A link in a reply must never navigate: this window IS the app, and there is
-// no opener plugin to hand a URL to the browser. The href stays on hover.
-// ponytail: add tauri-plugin-opener when clickable links are wanted.
+// A link in a reply opens in a new tab, so a click never takes the chat away.
+// The href is model-written: only http(s) becomes a link, anything else stays
+// text with its href on hover.
 function MdLink({ href, children }: { href?: string; children?: React.ReactNode }) {
-    return (
-        <span title={href} className={"underline decoration-foreground/30 underline-offset-2"}>
+    const className = "underline decoration-foreground/30 underline-offset-2";
+    return href && /^https?:\/\//i.test(href) ? (
+        <a href={href} target={"_blank"} rel={"noopener noreferrer"} className={className + " hover:decoration-foreground"}>
+            {children}
+        </a>
+    ) : (
+        <span title={href} className={className}>
             {children}
         </span>
     );
@@ -222,7 +227,7 @@ export default function AgentChat({
     // one entry per connected provider; empty = none connected — the composer
     // still renders its fallback list, but the message would fail, so one line
     // says why. `undefined` is that list still loading: the transcript never
-    // waits on it (that is a blocking network command), and the line that would
+    // waits on it (that command waits on the network), and the line that would
     // accuse the user of connecting no provider has to wait for the answer.
     models: ProviderModels[] | undefined;
     workflowId?: string;
@@ -276,13 +281,13 @@ export default function AgentChat({
     );
 
     // hand the conversation to the designer's panel and go there. The stream is
-    // owned by Rust and keyed by session, so a turn still running keeps running
+    // owned by the server and keyed by session, so a turn still running keeps running
     // across the navigation and finishes in the panel. Never automatic — the
     // chip is a click.
     const openInDesigner = useCallback(
         (id: string) => {
             requestHandoff(id);
-            router.push(`/dashboard/workflows/designer/?id=${id}`);
+            router.push(`/dashboard/workflows/designer?id=${id}`);
         },
         [router],
     );
@@ -401,7 +406,7 @@ export default function AgentChat({
 
                 {models?.length === 0 && (
                     <p className={"mx-auto w-full max-w-2xl pb-2 font-mono text-xs text-gray-400"}>
-                        <Link href={"/dashboard/settings/"} className={"hover:text-foreground"}>
+                        <Link href={"/dashboard/settings"} className={"hover:text-foreground"}>
                             connect a model provider in settings →
                         </Link>
                     </p>

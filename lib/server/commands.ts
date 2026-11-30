@@ -31,7 +31,7 @@ import { UUID_RE } from "@/lib/registry";
 import { emit } from "@/lib/server/bus";
 import { env } from "@/lib/server/env";
 import { subscriptionsChanged } from "@/lib/server/events";
-import { beginMcpConnect, webhookUrl } from "@/lib/server/inbound";
+import { beginMcpConnect, rotateWebhookSecret, webhookUrl } from "@/lib/server/inbound";
 import { discoverTools, McpAuthRequired } from "@/lib/server/mcp";
 import { countMemoryItems, deleteMemoryItem, listMemoryItems, wipeMemoryStore } from "@/lib/server/memory";
 import { listModels, type Model } from "@/lib/server/openrouter";
@@ -478,4 +478,7 @@ export const commands: Record<string, (userId: string, args: Args) => Promise<un
 
     /** The `event:webhook` node's public URL, minting its secret on first call. */
     webhook_url: async (u, a) => webhookUrl(u, str(a, "workflowId")),
+
+    /** The webhook popover's "regenerate": a fresh secret, so a leaked URL stops working at once. */
+    rotate_webhook_secret: async (u, a) => rotateWebhookSecret(u, str(a, "workflowId")),
 };

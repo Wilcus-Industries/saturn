@@ -9,7 +9,7 @@ import { openDesigner } from "./openStore";
 // unmounting it — see `openStore.ts` for why that is worth the indirection.
 //
 // What is left here is the half a route still has to do: the id rides the query
-// string (a static export cannot enumerate a uuid segment), and the address bar
+// string (as on every page here — there is no [id] segment), and the address bar
 // is the only place it lives. Handing it to the store on arrival is the whole
 // job. The layout cannot read it instead — by the time the user is on another
 // tab the query string is gone, and that is exactly when the designer has to
@@ -22,7 +22,7 @@ function Register() {
     return null;
 }
 
-// useSearchParams needs a Suspense boundary to prerender under output: "export"
+// the route is prerendered, so useSearchParams needs a Suspense boundary
 export default function WorkflowDesigner() {
     return (
         <Suspense>

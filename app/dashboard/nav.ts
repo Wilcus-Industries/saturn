@@ -1,21 +1,18 @@
 import { Database, DiagramProject, Gear, Robot } from "./icons";
 
-// the top bar's destinations.
-// Hrefs carry a trailing slash to match `trailingSlash: true`: every route is
-// exported as `<dir>/index.html`, and Tauri's asset protocol does no
-// extensionless fallback, so a reload at a slash-less path finds no file.
+// the top bar's destinations. Slash-less, as Next serves them — a trailing
+// slash would cost a 308 hop on every click.
 export const NAV = [
-    // /dashboard/agent/, not /dashboard/: isActive matches on a segment boundary,
+    // /dashboard/agent, not /dashboard: isActive matches on a segment boundary,
     // so a base of "/dashboard" would light this tab on every page in the shell.
-    { label: "Agent", href: "/dashboard/agent/", icon: Robot },
-    { label: "Workflows", href: "/dashboard/workflows/", icon: DiagramProject },
-    { label: "Memory", href: "/dashboard/memory/", icon: Database },
-    { label: "Settings", href: "/dashboard/settings/", icon: Gear },
+    { label: "Agent", href: "/dashboard/agent", icon: Robot },
+    { label: "Workflows", href: "/dashboard/workflows", icon: DiagramProject },
+    { label: "Memory", href: "/dashboard/memory", icon: Database },
+    { label: "Settings", href: "/dashboard/settings", icon: Gear },
 ];
 
-// Normalizes both sides, because `usePathname()` reports what is actually in
-// the address bar and that is slash-terminated on a hard load but whatever the
-// pushed href was after a client navigation. Segment-boundary match, so
+// Normalizes both sides, so an href or path that still carries a trailing
+// slash lights the same chip as the slash-less one. Segment-boundary match, so
 // /dashboard/memory does not light up for a hypothetical /dashboard/memories.
 const trim = (path: string) => path.replace(/\/+$/, "");
 

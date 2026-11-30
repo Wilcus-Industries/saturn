@@ -6,7 +6,7 @@ import { getSessionId, setSession } from "../agentChatStore";
 import type { SessionRow } from "./sessionPicker";
 
 /// There is always exactly one chat open, on whichever surface got here first —
-/// the dashboard page or the designer's docked panel. A fresh install has no
+/// the dashboard page or the designer's docked panel. A new account has no
 /// session at all, a delete can remove the one being read, and a reload starts
 /// with none selected, so both surfaces run this against their own list. One
 /// copy, because it was two and they had the same bug.

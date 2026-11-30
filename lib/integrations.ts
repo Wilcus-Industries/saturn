@@ -1,9 +1,10 @@
 // Platform extensions (client-safe). Each PlatformExtension bundles one app's
-// outbound `actions` (message nodes → src-tauri/src/integrations.rs senders)
-// and inbound `events` (trigger nodes, delivered by the Rust listeners:
-// src-tauri/src/gateway.rs, telegram.rs, github.rs). Adding a platform = one
-// descriptor here plus its senders/handlers in Rust; interpreter/designer/
-// toolbox derive everything from the flat views at the bottom.
+// outbound `actions` (message nodes → lib/server/integrations.ts senders)
+// and inbound `events` (trigger nodes, delivered by the server's transports:
+// lib/server/gateway.ts, telegram.ts, github.ts, or the webhook route).
+// Adding a platform = one descriptor here plus its senders/handlers in
+// lib/server; interpreter/designer/toolbox derive everything from the flat
+// views at the bottom.
 // Type-only imports from workflow.ts — workflow.ts value-imports this file,
 // so a value import here would create a runtime cycle.
 import type { ConfigField, NodeCategory } from "@/lib/workflow";
@@ -27,8 +28,8 @@ type IntegrationAction = {
     label: string;
     section: IntegrationSection; // the Blocks category this node's color comes from
     config: ConfigField[];
-    // blank config fields validate_graph warns about (workflow.rs); emitted
-    // into catalog.json by scripts/gen-catalog.mjs, which is how Rust reads them
+    // blank config fields validate_graph warns about (lib/server/workflow.ts);
+    // emitted into catalog.json by scripts/gen-catalog.mjs
     requiredConfig: string[];
     // single value output port for read-style actions (e.g. fetched messages
     // as a JSON string); the interpreter stashes the sender's result under it
@@ -38,17 +39,19 @@ type IntegrationAction = {
 // one inbound trigger node type. Its node key is eventNodeKey(id) and its
 // catalog category is "events", so it renders/behaves like the schedule node,
 // but delivery is real-time (no cron). The payload SHAPE is not described here:
-// it is defined once, in Rust, by the builder its transport dispatches through
-// (gateway.rs/telegram.rs/github.rs), and a designer test run seeds event nodes
-// from those same builders via `events::sample_payload`.
+// it is defined once, on the server, by the builder its transport dispatches
+// through (lib/server/gateway.ts, telegram.ts, github.ts, inbound.ts), and a
+// designer test run seeds event nodes from those same builders via
+// `events.samplePayload`.
 
 type ExtensionEvent = {
     id: string; // key suffix: "discord-mentioned"
     label: string;
     emoji?: string; // fallback node icon when logoDomain has no favicon
     config: ConfigField[];
-    // blank config fields validate_graph warns about (workflow.rs); emitted
-    // into catalog.json by scripts/gen-catalog.mjs, which is how Rust reads them
+    // blank config fields validate_graph warns about (lib/server/workflow.ts),
+    // and what lib/server/events.ts requires before it subscribes; emitted
+    // into catalog.json by scripts/gen-catalog.mjs
     requiredConfig: string[];
 };
 
@@ -63,7 +66,7 @@ type PlatformExtension = {
 };
 
 // a flat integration node = an action merged with its platform's app + logo,
-// the shape lib/workflow.ts and src-tauri/src/integrations.rs consume.
+// the shape lib/workflow.ts and lib/server/integrations.ts consume.
 type IntegrationProvider = IntegrationAction & {
     app: string; // toolbox subheader within the Apps group — the app's name
     logoDomain: string; // favicon host
@@ -323,10 +326,11 @@ const EXTENSIONS: PlatformExtension[] = [
                 emoji: "🪝",
                 config: [],
                 requiredConfig: [],
-                // the deleted route embedded the JSON request body parsed, so a
-                // single extract could reach body.user.id. Nothing builds this
-                // payload any more — a desktop app has no ingress for it — so a
-                // test run hands the node "" rather than a sample.
+                // app/api/hooks/[workflowId]/[secret] delivers
+                // { method, contentType, query, body, receivedAt }, with a JSON
+                // body embedded parsed so a single extract reaches body.user.id
+                // (lib/server/inbound.ts webhookPayload; a test run gets its
+                // sample from the same builder).
             },
         ],
     },

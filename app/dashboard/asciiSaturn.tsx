@@ -200,7 +200,7 @@ export default function AsciiSaturn({
         };
     }, [ringGrid, planetGrid]);
 
-    // only the t=0 frame is rendered by React (static export + hydration); every
+    // only the t=0 frame is rendered by React (server render + hydration); every
     // later frame is written to the DOM by the effect above. Memoized on the
     // cached grids, so React keeps diffing the same string and never stomps the
     // animated textContent.

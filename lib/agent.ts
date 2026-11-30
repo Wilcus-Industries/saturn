@@ -1,17 +1,18 @@
-// The agent caps and grant helpers the DESIGNER needs — validation warnings and
-// the tool picker. Executing an agent turn is entirely Rust (src-tauri/src/
-// agent.rs, openrouter.rs); these constants mirror the ones enforced there.
+// The agent caps and grant helpers, client-safe: the designer reads them for its
+// validation warnings and tool picker, and the server (lib/server/agent.ts,
+// runner.ts, workflow.ts) imports the same constants to enforce them — one
+// definition, never a mirrored copy.
 
 // grants are now edges from chip nodes into the agent's tools/skills ports —
-// these cap how many an agent may carry (mirrored by src-tauri/src/agent.rs,
-// enforced on every agent request in src-tauri/src/runner.rs)
+// these cap how many an agent may carry (enforced on every agent request by
+// lib/server/agent.ts and runner.ts)
 export const MAX_GRANTED_TOOLS = 20;
 export const MAX_GRANTED_SKILLS = 10;
 
 // what a Saturn Agent turn runs on when nothing picked a model: the chat's
 // initial selection, and what a saturn-agent node with a blank model field
-// resolves to. Mirrors src-tauri/src/saturn.rs's DEFAULT_MODEL, which is the
-// one the node actually uses — change one, change both.
+// resolves to. The interpreter imports this one (lib/server/interpreter.ts), so
+// the chat and the node cannot disagree.
 export const DEFAULT_MODEL = "anthropic/claude-sonnet-4.5";
 
 // sentinel toolName of the MCP server grant chip (node type "mcp:<uuid>:*"

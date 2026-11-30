@@ -49,7 +49,7 @@ export default function Memory() {
                             <div className={"flex items-start gap-3"}>
                                 <span className={"text-2xl"}>{entry.emoji}</span>
                                 <Link
-                                    href={`/dashboard/memory/store/?id=${entry.id}`}
+                                    href={`/dashboard/memory/store?id=${entry.id}`}
                                     className={"min-w-0 flex-1 font-mono text-sm hover:underline"}
                                 >
                                     <span className={"block truncate"}>{entry.name}</span>
@@ -70,7 +70,7 @@ export default function Memory() {
                                     border-foreground/15 pt-2 font-mono text-xs text-gray-400`}
                             >
                                 <Link
-                                    href={`/dashboard/memory/store/?id=${entry.id}`}
+                                    href={`/dashboard/memory/store?id=${entry.id}`}
                                     className={"hover:text-foreground"}
                                 >
                                     {count} {count === 1 ? "memory" : "memories"} →
@@ -78,7 +78,7 @@ export default function Memory() {
                                 <div className={"ml-auto flex shrink-0 items-center gap-3"}>
                                     <EntryModal kind={"memory"} entry={entry} onSaved={reload} />
                                     {/* Saturn's own store is undeletable — the
-                                        Rust guard refuses it, so showing the
+                                        server refuses it, so showing the
                                         button would only offer a rejection */}
                                     {entry.id !== SATURN_MEMORY_ID && (
                                         <ConfirmButton

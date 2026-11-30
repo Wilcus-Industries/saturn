@@ -41,9 +41,20 @@ export async function call<T>(cmd: string, args?: Record<string, unknown>): Prom
     return body as T;
 }
 
-/// Fire-and-forget for the paths that genuinely cannot await (unmount flushes).
+/// Fire-and-forget for the paths that genuinely cannot await (unmount and
+/// page-hide flushes). `keepalive` is what lets the request outlive a closing
+/// tab; browsers refuse a keepalive body over 64 KiB outright, so a bigger one
+/// goes as a plain fetch. No 401 redirect here: nobody is waiting on the answer.
+// ponytail: a body over ~60 KB (a big graph) is lost on a tab close — fine for
+// an in-app unmount; chunk it or save on visibilitychange if big graphs lose edits.
 export const callVoid = (cmd: string, args?: Record<string, unknown>) => {
-    void call(cmd, args).catch(() => {});
+    const body = JSON.stringify(args ?? {});
+    void fetch(`/api/rpc/${encodeURIComponent(cmd)}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body,
+        keepalive: new TextEncoder().encode(body).length < 60_000,
+    }).catch(() => {});
 };
 
 const listeners = new Map<string, Set<(payload: unknown) => void>>();
@@ -74,25 +85,39 @@ function openEvents() {
     };
 }
 
-/// Resolves to the unlisten. Async only because callers were written against
-/// Tauri's `listen`; the stream opens on the first listener and stays open.
+/// Resolves to the unlisten once the stream is open — the server subscribes
+/// before it answers, so a caller that awaits this and then starts something
+/// (the designer's test run) cannot miss its first events. A stream that fails
+/// to open resolves it too: the caller's next call() surfaces the cause. The
+/// stream opens on the first listener and stays open.
 export const onEvent = <T,>(name: string, fn: (payload: T) => void): Promise<() => void> => {
     const handler = (payload: unknown) => fn(payload as T);
     let set = listeners.get(name);
     if (!set) listeners.set(name, (set = new Set()));
     set.add(handler);
     if (!source) openEvents();
-    return Promise.resolve(() => void set.delete(handler));
+    const es = source!;
+    const unlisten = () => void set.delete(handler);
+    if (es.readyState === EventSource.OPEN) return Promise.resolve(unlisten);
+    return new Promise((resolve) => {
+        const done = () => {
+            es.removeEventListener("open", done);
+            es.removeEventListener("error", done);
+            resolve(unlisten);
+        };
+        es.addEventListener("open", done);
+        es.addEventListener("error", done);
+    });
 };
 
-/// Payload of the `run-log` event Rust pushes while a run executes, and the
+/// Payload of the `run-log` event the server pushes while a run executes, and the
 /// shape stored in `workflow_run.log`. Lives here because this is the seam it
 /// crosses. kind "image": text is a data:image/… URL — the designer console
 /// renders it inline; a stored run log keeps a placeholder instead.
 export type ConsoleLine = { kind: "print" | "info" | "warn" | "error" | "image"; text: string };
 
-/// Emitted by Rust after any background mutation — a scheduled run finishing, an
-/// event delivering. NOT emitted for IPC mutations: the caller of those already
+/// Emitted by the server after any background mutation — a scheduled run finishing, an
+/// event delivering. NOT emitted for RPC mutations: the caller of those already
 /// knows, and echoing them back would make every save refetch twice.
 const DATA_CHANGED = "data-changed";
 
