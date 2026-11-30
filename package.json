@@ -4,30 +4,36 @@
   "private": true,
   "license": "MIT",
   "scripts": {
-    "dev": "tauri dev",
+    "dev": "next dev",
     "build": "next build",
+    "start": "next start",
+    "test": "vitest run",
+    "db:migrate": "node scripts/migrate.mjs",
     "lint": "node scripts/gen-catalog.mjs --check && eslint",
-    "catalog:check": "node scripts/gen-catalog.mjs --check",
-    "tauri": "tauri"
+    "catalog:check": "node scripts/gen-catalog.mjs --check"
   },
   "dependencies": {
     "@assistant-ui/react": "^0.15.38",
     "@assistant-ui/react-markdown": "^0.14.26",
-    "@tauri-apps/api": "^2.11.1",
+    "better-auth": "^1.7.29",
     "next": "16.2.10",
+    "pg": "^8.23.1",
     "react": "19.2.4",
     "react-dom": "19.2.4",
-    "remark-gfm": "^4.0.1"
+    "remark-gfm": "^4.0.1",
+    "ws": "^8.23.1"
   },
   "devDependencies": {
     "@tailwindcss/postcss": "^4",
-    "@tauri-apps/cli": "^2.11.4",
-    "@types/node": "^20",
+    "@types/node": "^22.20.7",
+    "@types/pg": "^8.23.1",
     "@types/react": "^19",
     "@types/react-dom": "^19",
+    "@types/ws": "^8.18.2",
     "eslint": "^9",
     "eslint-config-next": "16.2.10",
     "tailwindcss": "^4",
-    "typescript": "^5"
+    "typescript": "^5",
+    "vitest": "^5.1.2"
   }
 }
