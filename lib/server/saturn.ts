@@ -63,7 +63,7 @@ import {
     updateWorkflowMeta,
     workflow,
 } from "@/lib/server/store";
-import { errMsg } from "@/lib/server/util";
+import { errMsg, pgJson, pgText } from "@/lib/server/util";
 import { byKey, checkGraph, fillCoords, validateGraph } from "@/lib/server/workflow";
 import { canCallTool, type McpTool, SATURN_MEMORY_ID, sessionEntry, UUID_RE } from "@/lib/registry";
 import { CATALOG, type CatalogEntry } from "@/lib/workflow";
@@ -405,7 +405,7 @@ async function append(userId: string, sessionId: string, role: string, content: 
                )
                insert into saturn_message (user_id, session_id, role, content, parts, created_at)
                select $1, id, $4, $5, $6::jsonb, $3 from s`,
-              [userId, sessionId, now, role, content, JSON.stringify(parts)],
+              [userId, sessionId, now, role, pgText(content), pgJson(parts)],
           )
         : { rowCount: 0 };
     if (!rowCount) throw new Error("Not found");
@@ -1243,6 +1243,8 @@ export async function sendTurn(userId: string, req: Omit<TurnRequest, "nested">)
     // still reaches it
     const signal = cancelFlag(sessionId);
     const frame = (t: string, d: string) => busEmit(userId, "saturn-delta", { sessionId, t, d });
+    // the echo for every other tab or device on this chat; the sending tab skips it
+    frame("u", req.text);
     void runTurn(userId, { ...req, nested: false }, frame, signal)
         .catch((e) => frame("e", errMsg(e)))
         .finally(() => {

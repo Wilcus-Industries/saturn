@@ -246,6 +246,8 @@ export async function deliverWebhook(workflowId: string, secret: string, req: Re
 
 // --- MCP OAuth ---------------------------------------------------------------
 
+const MAX_PENDING_PER_USER = 10;
+
 type Pending = { userId: string; entryId: string; serverUrl: string; pending: PendingAuthorization; expires: number };
 
 // ponytail: in-process pending map — one process only; a table if the app ever
@@ -269,7 +271,15 @@ export async function beginMcpConnect(userId: string, entryId: string, challenge
         `${env.baseUrl}/api/mcp/oauth/callback`,
     );
     const now = Date.now();
-    for (const [state, p] of pendingByState) if (p.expires <= now) pendingByState.delete(state);
+    // Expired flows go, and so does an earlier flow for this same entry: only
+    // the newest attempt can finish. The per-user cap covers entries deleted
+    // and recreated to park more — this map is the whole server's memory.
+    let mine = 0;
+    for (const [state, p] of pendingByState) {
+        if (p.expires <= now || (p.userId === userId && p.entryId === entry.id)) pendingByState.delete(state);
+        else if (p.userId === userId) mine++;
+    }
+    if (mine >= MAX_PENDING_PER_USER) throw new Error("Too many authorizations in progress — try again in a few minutes");
     pendingByState.set(pending.state, {
         userId,
         entryId: entry.id,

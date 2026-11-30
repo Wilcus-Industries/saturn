@@ -671,7 +671,10 @@ export async function setMcpTools(userId: string, id: string, tools: McpTool[]):
 export async function setSaturnTools(userId: string, tools: McpTool[]): Promise<void> {
     const config = await readConfig(userId, TOOLS_ID, "saturn");
     if (!config) throw new Error("Not found");
-    await updateEntry(userId, TOOLS_ID, "saturn", null, null, null, { ...config, tools });
+    // Stored through the same merge every read takes: a name that is no builtin
+    // HERE is dropped, so a hosted save cannot park a `run_command` grant that
+    // would wake if the operator later turned self-hosting on.
+    await updateEntry(userId, TOOLS_ID, "saturn", null, null, null, { ...config, tools: mergeSaturnTools(tools) });
 }
 
 /**

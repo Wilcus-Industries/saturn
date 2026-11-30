@@ -412,7 +412,10 @@ export async function executeRun(
     const onLine = (line: ConsoleLine) => {
         // An image line is a data:image/… URL the designer console renders as
         // an <img>, so it goes out whole: the char cap would corrupt the base64.
-        // Its size is already bounded at the source by MAX_IMAGE_DATA_URL.
+        // A print node renders any value starting with data:image/, so what
+        // bounds it is every value source's own cap: MAX_IMAGE_DATA_URL on a
+        // model's image, the interpreter's MAX_VALUE_CHARS on a concat chain,
+        // the response caps on http and MCP results.
         const isImage = line.kind === "image";
         const text = isImage ? line.text : line.text.slice(0, MAX_LOG_LINE_CHARS);
         // `trigger` rides along on all three run events so the designer can tell

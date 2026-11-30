@@ -156,17 +156,17 @@ function trimmedSecret(value: string | null, tooLong: string): string | null {
 // --- test runs -----------------------------------------------------------------
 
 // Shared across module copies (route handlers vs instrumentation), as bus.ts is.
-const g = globalThis as typeof globalThis & { __saturnTestRuns?: Map<string, AbortController> };
+const g = globalThis as typeof globalThis & { __saturnTestRunSets?: Map<string, Set<AbortController>> };
 
 /**
- * The designer's stop button, one per USER — the desktop's single
- * `TEST_RUN_CANCEL` flag, made per tenant. Not a map keyed by run id: the
- * designer refuses to start a second test run while one is going, and it is the
- * only surface that can start one at all. A fresh controller per run, so a stop
- * can never leak into the next one; starting a run aborts that user's previous
- * one (a second tab), which is what the one global flag amounted to.
+ * The designer's stop button, per USER — the desktop's single
+ * `TEST_RUN_CANCEL` flag, made per tenant: a stop ends every test run the user
+ * has in flight (a second tab can have one too), and a start ends none, as the
+ * desktop's start only cleared the flag. A fresh controller per run, so a stop
+ * can never leak into the next one — nor be undone by it, which clearing the
+ * shared flag could do to a run still unwinding.
  */
-const testRuns = (g.__saturnTestRuns ??= new Map<string, AbortController>());
+const testRuns = (g.__saturnTestRunSets ??= new Map<string, Set<AbortController>>());
 
 // --- models ----------------------------------------------------------------------
 
@@ -265,9 +265,9 @@ export const commands: Record<string, (userId: string, args: Args) => Promise<un
         }
         const wf = await workflow(u, workflowId);
         if (!wf) throw new Error("workflow not found");
-        testRuns.get(u)?.abort();
         const run = new AbortController();
-        testRuns.set(u, run);
+        const mine = testRuns.get(u) ?? new Set<AbortController>();
+        testRuns.set(u, mine.add(run));
         void executeRun(u, wf, "manual", ids, null, run.signal)
             .catch((e) => {
                 const error = errMsg(e);
@@ -282,14 +282,17 @@ export const commands: Record<string, (userId: string, args: Args) => Promise<un
                 emit(u, "run-finished", { runId: null, trigger: "manual", status: "error", error });
             })
             .finally(() => {
-                if (testRuns.get(u) === run) testRuns.delete(u);
+                mine.delete(run);
+                if (mine.size === 0 && testRuns.get(u) === mine) testRuns.delete(u);
             });
     },
 
-    /** Stops this user's test run. Cooperative: the interpreter checks the
-     *  signal between flow steps and between agent turns/tool calls, so the run
+    /** Stops this user's test runs. Cooperative: the interpreter checks the
+     *  signal between flow steps and between agent turns/tool calls, so a run
      *  unwinds with "run stopped". Always succeeds — stopping nothing is a no-op. */
-    stop_run: async (u) => testRuns.get(u)?.abort(),
+    stop_run: async (u) => {
+        for (const run of testRuns.get(u) ?? []) run.abort();
+    },
 
     // --- saturn agent ---
 
@@ -322,7 +325,8 @@ export const commands: Record<string, (userId: string, args: Args) => Promise<un
      *  allowlist: the same `parseTools` trust boundary, the same
      *  `{name, access, enabled}` submission, the same tri-state. The list
      *  arrives whole, so a tool the client drops is simply off — and one it
-     *  invents is discarded on the way back out by `saturn.mergeTools`. */
+     *  invents (or `run_command` on a hosted server) is discarded by
+     *  `saturn.mergeTools`, both as it is stored and as it is read. */
     saturn_save_tools: async (u, a) => setSaturnTools(u, parseTools(str(a, "tools"))),
 
     // the chat's working directory, its branch, and the picker's write — all

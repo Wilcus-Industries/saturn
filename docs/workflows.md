@@ -230,11 +230,14 @@ past them. `workflow.checkGraph` is that gate: node/edge count caps
 (`MAX_NODES = 300`, `MAX_EDGES = 600`, `MAX_GRAPH_JSON = 256 KiB`), unique node
 ids, edge endpoints that exist, node-type length.
 
-It is deliberately **stricter** than the runtime model. The interpreter ignores
-unknown fields, tolerates duplicate ids and never reads `x`/`y`, because a graph
-already in the database must keep running. `checkGraph` decides what is allowed
-to get *in* — so it is strict about exactly the things a designer bug or a
-hand-written graph could break.
+The interpreter itself ignores unknown fields and never reads `x`/`y`, but the
+run pipeline does not lean on that: `runner.executeRun`, `runDueWorkflows`,
+`events.loadEventSubscriptions` and `events.ingestEvent` all gate on the same
+shape test (`workflow.isWorkflowGraph`) and skip or refuse a row that fails it
+("workflow graph is malformed"). Every production write passes `checkGraph`, so
+the two agree on real rows; a row written past it (a manual DB edit) does not
+run. `checkGraph` decides what is allowed to get *in* — so it is strict about
+exactly the things a designer bug or a hand-written graph could break.
 
 Deep per-node validation is `workflow.validateGraphStrict` in the same module,
 reached as the `validate_graph` command through `workflow.validateGraph`, which

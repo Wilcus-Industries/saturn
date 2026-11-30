@@ -126,7 +126,8 @@ Two rules the rest of the app depends on:
 
 ## MCP servers
 
-`config` carries `server_url` and `tools`, the per-tool allowlist:
+`config` (jsonb) carries `serverUrl` — which `list_registry` projects to the client as
+`server_url` — and `tools`, the per-tool allowlist:
 `[{name, access: "read"|"write", enabled, readOnly?, description?, params?}]`.
 
 `access` is the user's grant, set per tool by a three-position switch (off /

@@ -241,6 +241,25 @@ describe("mcp connect", () => {
         expect((await mcpSecrets(u, entryId))!.oauth.accessToken).toBeUndefined();
     });
 
+    it("a new attempt at an entry replaces the one before", async () => {
+        const { u, entryId, state } = await started();
+        const again = new URL(await beginMcpConnect(u, entryId, "")).searchParams.get("state")!;
+        await expect(finishMcpConnect(u, state, "c")).rejects.toThrow("Authorization state did not match");
+        expect(await finishMcpConnect(u, again, "c")).toBe(entryId);
+    });
+
+    it("parks at most ten flows per user", async () => {
+        const { peer, u } = await started();
+        for (let i = 1; i < 10; i++) {
+            const id = await saveMcpServer(u, null, `S${i}`, `${peer.origin}/mcp`, "", false, "[]");
+            await beginMcpConnect(u, id, "");
+        }
+        const id = await saveMcpServer(u, null, "S10", `${peer.origin}/mcp`, "", false, "[]");
+        await expect(beginMcpConnect(u, id, "")).rejects.toThrow("Too many authorizations in progress");
+        // another user is unaffected
+        expect((await started()).state).toBeTruthy();
+    });
+
     it("refuses a token for a server the entry no longer points at", async () => {
         const { u, entryId, state } = await started();
         await saveMcpServer(u, entryId, "S", "http://127.0.0.1:9/mcp", "", false, "[]");

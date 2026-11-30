@@ -16,6 +16,7 @@
 
 import { lookup } from "node:dns/promises";
 import { BlockList, isIP } from "node:net";
+import { unescape } from "node:querystring";
 import { env } from "@/lib/server/env";
 import { errMsg } from "@/lib/server/util";
 
@@ -113,7 +114,7 @@ export async function assertPublicUrl(url: URL): Promise<void> {
     // bracketed IPv6 hostnames arrive from URL.hostname as "[::1]"
     const host = url.hostname.replace(/^\[(.*)\]$/, "$1");
     if (isIP(host) !== 0) {
-        if (ipBlocked(host)) throw new Error("Server URL must be a public host");
+        if (ipBlocked(host)) throw new Error("URL must point to a public host");
         return;
     }
     // ponytail: DNS rebinding is residual — fetch resolves the name again, so a
@@ -124,14 +125,29 @@ export async function assertPublicUrl(url: URL): Promise<void> {
     try {
         addrs = await lookup(host, { all: true });
     } catch {
-        throw new Error("Could not resolve server host");
+        throw new Error("Could not resolve host");
     }
     if (addrs.length === 0 || addrs.some((a) => ipBlocked(a.address))) {
-        throw new Error("Server host resolves to a non-public address");
+        throw new Error("Host resolves to a non-public address");
     }
 }
 
 // --- transport plumbing ----------------------------------------------------
+
+/**
+ * reqwest's `extract_authority`, which the Rust got on every hop for free:
+ * credentials in the URL leave it and become this hop's `authorization: Basic`
+ * (percent-decoded, leniently). fetch refuses such a URL outright. A header the
+ * caller set wins; `url` itself keeps its userinfo, so a relative redirect
+ * resolved against it inherits the credentials, as `Url::join` did.
+ */
+export function splitCredentials(url: URL, headers: Record<string, string>): [URL, Record<string, string>] {
+    if (!url.username && !url.password) return [url, headers];
+    const bare = new URL(url);
+    bare.username = bare.password = "";
+    const basic = Buffer.from(`${unescape(url.username)}:${unescape(url.password)}`).toString("base64");
+    return [bare, { authorization: `Basic ${basic}`, ...headers }];
+}
 
 /**
  * A transport failure, rendered WITHOUT the request URL or a header value.
@@ -151,7 +167,9 @@ export async function assertPublicUrl(url: URL): Promise<void> {
 export function netError(e: unknown): string {
     const err = e as { name?: string; cause?: { name?: string } } | null;
     if (err?.name === "TimeoutError" || err?.cause?.name === "ConnectTimeoutError") return "timed out";
-    return err?.cause !== undefined ? errMsg(err.cause) : "builder error";
+    if (err?.cause === undefined) return "builder error";
+    // fetch's WHATWG bad-port list (6000, 5060, 10080, …), which reqwest never had
+    return errMsg(err.cause) === "bad port" ? "port blocked by the server's HTTP client" : errMsg(err.cause);
 }
 
 /**
@@ -260,10 +278,11 @@ async function sendInner(config: Record<string, string>, signal: AbortSignal | n
         if (remaining <= 0) throw new Error("timed out");
         const url = parseRequestUrl(current);
         await assertPublicUrl(url);
+        const [target, hopHeaders] = splitCredentials(url, headers);
         try {
-            res = await fetch(url, {
+            res = await fetch(target, {
                 method: curMethod,
-                headers,
+                headers: hopHeaders,
                 body: curMethod === "GET" ? undefined : curBody,
                 redirect: "manual",
                 // bounds this hop, including the final body read below; the

@@ -57,6 +57,10 @@ export const callVoid = (cmd: string, args?: Record<string, unknown>) => {
     }).catch(() => {});
 };
 
+/// Client-only pseudo-event, fired by `openEvents` when the stream comes back
+/// after a drop — the server never sends it.
+export const RECONNECTED = "events-reconnected";
+
 const listeners = new Map<string, Set<(payload: unknown) => void>>();
 let source: EventSource | undefined;
 let connectedBefore = false;
@@ -65,9 +69,13 @@ function openEvents() {
     const es = new EventSource("/api/events");
     source = es;
     // Events sent while the stream was down are gone; a reconnect tells every
-    // page to refetch, which is all a missed `data-changed` would have done.
+    // page to refetch, which is all a missed `data-changed` would have done, and
+    // fires `RECONNECTED` for state a refetch cannot recover (a test run whose
+    // `run-finished` may be among the lost).
     es.onopen = () => {
-        if (connectedBefore) listeners.get(DATA_CHANGED)?.forEach((fn) => fn(null));
+        if (connectedBefore) {
+            for (const name of [DATA_CHANGED, RECONNECTED]) listeners.get(name)?.forEach((fn) => fn(null));
+        }
         connectedBefore = true;
     };
     es.onmessage = (e: MessageEvent<string>) => {

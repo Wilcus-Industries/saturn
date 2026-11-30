@@ -138,11 +138,15 @@ backend speaks in exactly two:
   so a caller that awaits it and then starts a run cannot miss the first lines.
 
 Events sent while a stream is down are gone. On reconnect the client fires every
-`data-changed` listener, which is all a missed one would have done; a dropped
-`saturn-done` is not replayed, so a chat cut mid-turn stays marked streaming until
-a reload. EventSource retries a dropped connection itself but gives up on a
+`data-changed` listener, which is all a missed one would have done, and every
+listener of the client-only `RECONNECTED` pseudo-event — the designer's test run
+ends its listening on it, since its `run-finished` may be among the lost. A
+dropped `saturn-done` is not replayed, so a chat cut mid-turn stays marked
+streaming until a reload. EventSource retries a dropped connection itself but gives up on a
 non-200 (a 401, a proxy's 502), so `openEvents` retries those every 5s. The
-route sends a comment heartbeat every 25s to keep proxies from idling it out.
+route sends a comment heartbeat every 25s to keep proxies from idling it out,
+and re-checks the session on each beat: a signed-out stream closes, and its
+reconnect gets the 401.
 
 **`useAsync(load, opts)`** replaces a server component's `await db.query(...)`.
 Pass a stable `load` (it is the dependency). Four behaviours worth knowing:
@@ -219,13 +223,17 @@ caller — and pushes frames to that user:
 
 | event | payload |
 |---|---|
-| `saturn-delta` | `{ sessionId, t: "r" \| "c" \| "e" \| "ts" \| "te" \| "g", d }` |
+| `saturn-delta` | `{ sessionId, t: "u" \| "r" \| "c" \| "e" \| "ts" \| "te" \| "g", d }` |
 | `saturn-done` | `{ sessionId }` |
 
-`d` is text for `r` (reasoning), `c` (content) and `e` (error), and a JSON string
-for the rest: `ts` `{id,name,args}`, `te` `{id,ok,result}`, `g` `{id,graph}`. It
-is the hosted NDJSON stream's vocabulary unchanged, which is why the client's
-decoder is the same code it was. `saturn-done` is emitted on every path including
+`d` is text for `u` (the user's message), `r` (reasoning), `c` (content) and `e`
+(error), and a JSON string for the rest: `ts` `{id,name,args}`, `te`
+`{id,ok,result}`, `g` `{id,graph}`. Every turn opens with `u`, typed or nested:
+a tab that did not send it — another tab, another device, a `saturn-agent` node —
+has no optimistic echo, and `u` is what gives the later frames a fresh assistant
+row to land in instead of the previous reply. The sending tab is already
+`streaming` and skips it. The rest is the hosted NDJSON stream's vocabulary
+unchanged, which is why the client's decoder is the same code it was. `saturn-done` is emitted on every path including
 failure — nothing else clears `streaming` — and `data-changed` follows it, since a
 turn may have changed the user's workflows or memory behind their back.
 

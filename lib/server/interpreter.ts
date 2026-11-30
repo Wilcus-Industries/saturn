@@ -51,6 +51,9 @@ const MAX_STEPS = 10_000;
 const MAX_INTEGRATION_CALLS = 20;
 // long results would drown the console
 const MAX_RESULT_CHARS = 2000;
+// one concat result: a chain feeding each node's output into both inputs of the
+// next doubles per node, and one server process holds every user's runs
+const MAX_VALUE_CHARS = 1_048_576;
 
 export type { ConsoleLine };
 
@@ -319,8 +322,12 @@ export async function runWorkflow(
                 return truthy(evalInput(node, "a", ctx)) || truthy(evalInput(node, "b", ctx));
             case "not":
                 return !truthy(evalInput(node, "in", ctx));
-            case "concat":
-                return String(evalInput(node, "a", ctx)) + String(evalInput(node, "b", ctx));
+            case "concat": {
+                const a = String(evalInput(node, "a", ctx));
+                const b = String(evalInput(node, "b", ctx));
+                if (a.length + b.length > MAX_VALUE_CHARS) throw fail(`concat: value over ${MAX_VALUE_CHARS} characters`);
+                return a + b;
+            }
             case "extract":
                 return extract(node, ctx);
             case "loop": {

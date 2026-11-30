@@ -146,13 +146,13 @@ describe("tenancy", () => {
 });
 
 describe("test_run", () => {
-    /** Resolves with every event the user receives up to their `run-finished`. */
-    function untilFinished(u: string): Promise<[string, Record<string, unknown>][]> {
+    /** Resolves with every event the user receives up to their `runs`th `run-finished`. */
+    function untilFinished(u: string, runs = 1): Promise<[string, Record<string, unknown>][]> {
         return new Promise((resolve) => {
             const seen: [string, Record<string, unknown>][] = [];
             const off = subscribe(u, (name, payload) => {
                 seen.push([name, payload as Record<string, unknown>]);
-                if (name === "run-finished") {
+                if (name === "run-finished" && --runs === 0) {
                     off();
                     resolve(seen);
                 }
@@ -198,42 +198,70 @@ describe("test_run", () => {
         expect(await call(u, "stop_run")).toBeUndefined();
     });
 
-    it("stop_run stops the caller's run", async () => {
-        // a peer that answers after 300ms, so the run is mid-step when stopped
+    // a peer that answers after 300ms, so a run is mid-step when stopped
+    async function slowRun(): Promise<{ u: string; wf: { id: string }; server: Server }> {
         const server = createServer((_req, res) => void setTimeout(() => res.end("ok"), 300));
         await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
         const port = (server.address() as AddressInfo).port;
         env.selfHosted = true; // loopback
+        const u = await testUser();
+        const wf = (await call(u, "create_workflow", {
+            name: "slow",
+            graph: {
+                nodes: [
+                    { id: "s", type: "schedule", x: 0, y: 0, config: {} },
+                    {
+                        id: "h",
+                        type: "integration:http-request",
+                        x: 0,
+                        y: 0,
+                        config: { method: "GET", url: `http://127.0.0.1:${port}/` },
+                    },
+                    { id: "p", type: "print", x: 0, y: 0, config: { message: "reached" } },
+                ],
+                edges: [
+                    { id: "e1", from: { nodeId: "s", portId: "out" }, to: { nodeId: "h", portId: "in" }, kind: "flow" },
+                    { id: "e2", from: { nodeId: "h", portId: "out" }, to: { nodeId: "p", portId: "in" }, kind: "flow" },
+                ],
+            },
+        })) as { id: string };
+        return { u, wf, server };
+    }
+
+    /** As on the desktop, a stop ends every test run the user has in flight
+     *  (two tabs) and nobody else's. */
+    it("stop_run stops the caller's runs", async () => {
+        const { u, wf, server } = await slowRun();
         try {
-            const u = await testUser();
-            const wf = (await call(u, "create_workflow", {
-                name: "slow",
-                graph: {
-                    nodes: [
-                        { id: "s", type: "schedule", x: 0, y: 0, config: {} },
-                        {
-                            id: "h",
-                            type: "integration:http-request",
-                            x: 0,
-                            y: 0,
-                            config: { method: "GET", url: `http://127.0.0.1:${port}/` },
-                        },
-                        { id: "p", type: "print", x: 0, y: 0, config: { message: "reached" } },
-                    ],
-                    edges: [
-                        { id: "e1", from: { nodeId: "s", portId: "out" }, to: { nodeId: "h", portId: "in" }, kind: "flow" },
-                        { id: "e2", from: { nodeId: "h", portId: "out" }, to: { nodeId: "p", portId: "in" }, kind: "flow" },
-                    ],
-                },
-            })) as { id: string };
-            const done = untilFinished(u);
+            const done = untilFinished(u, 2);
+            await call(u, "test_run", { workflowId: wf.id });
             await call(u, "test_run", { workflowId: wf.id });
             await call(await testUser(), "stop_run");
             await call(u, "stop_run");
             const seen = await done;
-            expect(seen.at(-1)?.[1]).toMatchObject({ trigger: "manual", status: "error" });
+            const finished = seen.filter(([n]) => n === "run-finished").map(([, p]) => p);
+            expect(finished).toEqual([
+                expect.objectContaining({ trigger: "manual", status: "error" }),
+                expect.objectContaining({ trigger: "manual", status: "error" }),
+            ]);
             const texts = seen.filter(([n]) => n === "run-log").map(([, p]) => p.text);
             expect(texts).not.toContain("reached");
+        } finally {
+            env.selfHosted = false;
+            server.close();
+        }
+    });
+
+    /** …and a start ends none: the desktop's start only cleared the flag. */
+    it("a second test run leaves the first one running", async () => {
+        const { u, wf, server } = await slowRun();
+        try {
+            const done = untilFinished(u, 2);
+            await call(u, "test_run", { workflowId: wf.id });
+            await call(u, "test_run", { workflowId: wf.id });
+            const seen = await done;
+            const finished = seen.filter(([n]) => n === "run-finished").map(([, p]) => p.status);
+            expect(finished).toEqual(["success", "success"]);
         } finally {
             env.selfHosted = false;
             server.close();

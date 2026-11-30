@@ -129,6 +129,22 @@ describe("runWorkflow", () => {
             'extract: path "toString" not found — using ""',
         ]);
     });
+
+    /** A doubling chain reaches 2^n characters in n nodes — the cap stops the
+     *  run at the node that crosses it, before the string is built. */
+    it("caps a concat chain that doubles", async () => {
+        const n = 25;
+        const nodes = [node("s", "schedule"), node("c0", "string", { value: "x".repeat(32) }), node("p", "print")];
+        const edges = [edge(["s", "out"], ["p", "in"], "flow"), edge([`c${n}`, "out"], ["p", "message"], "value")];
+        for (let i = 1; i <= n; i++) {
+            nodes.push(node(`c${i}`, "concat"));
+            edges.push(edge([`c${i - 1}`, "out"], [`c${i}`, "a"], "value"), edge([`c${i - 1}`, "out"], [`c${i}`, "b"], "value"));
+        }
+        const lines = await drain({ nodes, edges });
+        expect(lines.map((l) => l.text)).toContain("concat: value over 1048576 characters");
+        expect(lines.at(-1)).toEqual({ kind: "error", text: "run aborted" });
+        expect(lines.some((l) => l.kind === "print")).toBe(false);
+    });
 });
 
 /** The boolean/number/string split the `if` fixtures exist for. */

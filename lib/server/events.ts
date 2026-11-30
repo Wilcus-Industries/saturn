@@ -68,9 +68,10 @@ import { claimWorkflow, workflow } from "@/lib/server/store";
 import { samplePayload as telegramSample } from "@/lib/server/telegram";
 import { isWorkflowGraph } from "@/lib/server/workflow";
 
-/** Cap on the *workflows* the feed scans (the TypeScript's `limit 500` sat on
- *  the workflow query, not on the subscription count — a workflow with three
- *  event nodes still counted once). Ported as-is, name included. */
+/** Cap on the *workflows* the feed scans per user (the TypeScript's `limit 500`
+ *  sat on the workflow query, not on the subscription count — a workflow with
+ *  three event nodes still counted once). Per install in the Rust, so per user
+ *  here: a shared budget let one account evict everyone else's triggers. */
 const MAX_SUBSCRIPTIONS = 500;
 const MAX_NODE_ID = 128;
 /** Cap on the payload JSON string a transport hands to `ingestEvent`, in
@@ -237,14 +238,20 @@ async function loadEventSubscriptions(): Promise<EventSubscription[]> {
     // workflows that have a transport event node, as the Rust's loop did, and
     // `@>` on a non-array `nodes` is false rather than an error, so one corrupt
     // graph cannot fail the query. `updated_at desc` is `list_workflows`' order.
-    // ponytail: one 500-workflow budget shared by every user, so one user's
-    // workflows can crowd out another's; give each user their own cap once there
-    // are enough users for that to happen.
+    // The budget is per owner (the window function), so no account's workflows
+    // can push another account's out of the feed.
+    // ponytail: no ceiling across users — the scan and the transports' load grow
+    // with the number of accounts. Add a global cap that queues fairly (not
+    // newest-first, which is what made crowding an attack) if that bites.
     const { rows } = await db.query<{ id: string; user_id: string; graph: unknown }>(
-        `select id, user_id, graph from workflow
-          where active and graph->'nodes' @> any($1::jsonb[])
-          order by updated_at desc
-          limit ${MAX_SUBSCRIPTIONS}`,
+        `select id, user_id, graph from (
+             select id, user_id, graph, updated_at,
+                    row_number() over (partition by user_id order by updated_at desc) as rank
+               from workflow
+              where active and graph->'nodes' @> any($1::jsonb[])
+         ) w
+          where rank <= ${MAX_SUBSCRIPTIONS}
+          order by updated_at desc`,
         [types.map((t) => JSON.stringify([{ type: t }]))],
     );
 

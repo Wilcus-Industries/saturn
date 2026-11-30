@@ -24,7 +24,7 @@ import {
     type ValidationIssue,
     type WorkflowGraph,
 } from "@/lib/workflow";
-import { call, callVoid, type ConsoleLine, onEvent } from "@/lib/ipc";
+import { call, callVoid, type ConsoleLine, onEvent, RECONNECTED } from "@/lib/ipc";
 import { takeHandoff } from "@/app/dashboard/(shell)/agentChatStore";
 import AgentPanel from "./agentPanel";
 import Canvas, { type CanvasHandle, type PendingDrag } from "./canvas";
@@ -458,6 +458,13 @@ export default function Designer({
                     if (r.status === "error" && !sawError) {
                         emit({ kind: "error", text: r.error || "run failed" });
                     }
+                    finish();
+                }),
+                // the stream dropped and came back: `run-finished` may have been
+                // among the lost (or a server restart took the run with it), and
+                // waiting on it would leave the topbar on "stop" until a reload
+                onEvent(RECONNECTED, () => {
+                    emit({ kind: "warn", text: "connection lost — run status unknown, see runs" });
                     finish();
                 }),
             ]);

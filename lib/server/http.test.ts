@@ -147,6 +147,28 @@ describe("http (self-hosted: the desktop's scheme-only policy)", () => {
         expect(out.body).toBe("final");
     });
 
+    /** reqwest turned URL credentials into Basic auth on every hop; fetch
+     *  refuses the URL. A relative redirect keeps them, as `Url::join` did. */
+    it("sends credentials in the URL as Basic auth", async () => {
+        const auth = (req: { headers: { authorization?: string } }) => req.headers.authorization ?? "none";
+        const url = await serve(
+            (req, res) => {
+                res.writeHead(302, { location: `/next?first=${encodeURIComponent(auth(req))}` });
+                res.end();
+            },
+            (req, res) => res.end(`${req.url} ${auth(req)}`),
+        );
+        const out = JSON.parse(await send({ url: url.replace("://", "://alice:s%40cret@") }));
+        const basic = `Basic ${Buffer.from("alice:s@cret").toString("base64")}`;
+        expect(out.body).toBe(`/next?first=${encodeURIComponent(basic)} ${basic}`);
+    });
+
+    it("names fetch's bad-port refusal", async () => {
+        expect(await send({ url: "http://127.0.0.1:6000/" }).catch((e: Error) => e.message)).toBe(
+            "http request: port blocked by the server's HTTP client",
+        );
+    });
+
     it("strips credentials on a cross-origin redirect", async () => {
         const other = await serve((req, res) => res.end(String(req.headers.authorization ?? "none")));
         const url = await serve(
@@ -183,7 +205,7 @@ describe("assertPublicUrl (hosted: SATURN_SELF_HOSTED unset)", () => {
             "http://[::ffff:a9fe:a9fe]/", // IPv4-mapped 169.254.169.254, hex
             "http://[64:ff9b::7f00:1]/", // NAT64 of 127.0.0.1
         ]) {
-            await expect(assertPublicUrl(new URL(bad)), bad).rejects.toThrow("Server URL must be a public host");
+            await expect(assertPublicUrl(new URL(bad)), bad).rejects.toThrow("URL must point to a public host");
         }
         for (const ok of ["http://93.184.216.34/", "https://[2606:4700:4700::1111]/"]) {
             await expect(assertPublicUrl(new URL(ok)), ok).resolves.toBeUndefined();
@@ -192,7 +214,7 @@ describe("assertPublicUrl (hosted: SATURN_SELF_HOSTED unset)", () => {
 
     it("resolves names: localhost is loopback", async () => {
         await expect(assertPublicUrl(new URL("http://localhost:3000/"))).rejects.toThrow(
-            "Server host resolves to a non-public address",
+            "Host resolves to a non-public address",
         );
     });
 
@@ -202,7 +224,7 @@ describe("assertPublicUrl (hosted: SATURN_SELF_HOSTED unset)", () => {
             hits++;
             res.end("reached");
         });
-        await expect(send({ url })).rejects.toThrow(/^http request: Server URL must be a public host$/);
+        await expect(send({ url })).rejects.toThrow(/^http request: URL must point to a public host$/);
         expect(hits).toBe(0);
     });
 
@@ -215,7 +237,7 @@ describe("assertPublicUrl (hosted: SATURN_SELF_HOSTED unset)", () => {
                 new Response(null, { status: 302, headers: { location: "http://169.254.169.254/latest/meta-data/" } }),
             );
         await expect(send({ url: "http://93.184.216.34/" })).rejects.toThrow(
-            /^http request: Server URL must be a public host$/,
+            /^http request: URL must point to a public host$/,
         );
         expect(fetchSpy).toHaveBeenCalledTimes(1); // the second hop never left
     });

@@ -22,7 +22,7 @@
 // `TokenSet` into a string or an Error message.
 
 import { createHash, randomBytes } from "node:crypto";
-import { assertPublicUrl, netError, parseRequestUrl, readCapped } from "@/lib/server/http";
+import { assertPublicUrl, netError, parseRequestUrl, readCapped, splitCredentials } from "@/lib/server/http";
 import type { McpToolParam } from "@/lib/workflow";
 
 /** MCP revision this client speaks; sent as `mcp-protocol-version` and in the
@@ -89,10 +89,11 @@ async function sendGuarded(
         const url = parseRequestUrl(current); // scheme check — every hop
         await assertPublicUrl(url); // hosted egress guard — every hop
         let res: Response;
+        const [target, hopHeaders] = splitCredentials(url, headers);
         try {
-            res = await fetch(url, {
+            res = await fetch(target, {
                 method: curMethod,
-                headers,
+                headers: hopHeaders,
                 body,
                 redirect: "manual",
                 signal: AbortSignal.timeout(remaining),
@@ -373,6 +374,16 @@ async function fetchJson(url: string): Promise<unknown> {
     }
 }
 
+/** Cap on each string an authorization server hands back for the flow to keep
+ *  (endpoints, scope, client credentials): they are parked per pending flow and
+ *  stored with the token set, and that server may be a stranger's. Real values
+ *  are far shorter; an oversized one reads as absent. */
+const MAX_OAUTH_FIELD = 8192;
+const oauthStr = (j: unknown): string | null => {
+    const s = str(j);
+    return s !== null && s.length <= MAX_OAUTH_FIELD ? s : null;
+};
+
 export type AuthServerMeta = {
     authorizationEndpoint: string;
     tokenEndpoint: string;
@@ -384,7 +395,7 @@ export type AuthServerMeta = {
 /** Space-joined, only when non-empty and every element is a string. */
 export function joinScopes(value: unknown): string | null {
     return Array.isArray(value) && value.length && value.every((s) => typeof s === "string")
-        ? value.join(" ")
+        ? oauthStr(value.join(" "))
         : null;
 }
 
@@ -430,13 +441,13 @@ async function fetchAsMeta(authServer: string, prmScope: string | null): Promise
         `${as.origin}${asPath}/.well-known/openid-configuration`,
     ]) {
         const meta = await fetchJson(candidate);
-        const authorize = str(field(meta, "authorization_endpoint"));
-        const token = str(field(meta, "token_endpoint"));
+        const authorize = oauthStr(field(meta, "authorization_endpoint"));
+        const token = oauthStr(field(meta, "token_endpoint"));
         if (authorize === null || token === null) continue;
         return {
             authorizationEndpoint: authorize,
             tokenEndpoint: token,
-            registrationEndpoint: str(field(meta, "registration_endpoint")),
+            registrationEndpoint: oauthStr(field(meta, "registration_endpoint")),
             scope: prmScope ?? joinScopes(field(meta, "scopes_supported")),
         };
     }
@@ -486,9 +497,9 @@ async function registerClient(
         throw new Error("MCP authorization server refused client registration");
     }
     const parsed = parseJson(await readBody(res));
-    const clientId = str(field(parsed, "client_id"));
+    const clientId = oauthStr(field(parsed, "client_id"));
     if (!clientId) throw new Error("Client registration returned no client_id");
-    return { clientId, clientSecret: str(field(parsed, "client_secret")) };
+    return { clientId, clientSecret: oauthStr(field(parsed, "client_secret")) };
 }
 
 /** base64url of SHA-256(verifier) — **unpadded**, which is what RFC 7636

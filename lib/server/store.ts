@@ -16,6 +16,7 @@
 
 import { db } from "@/lib/server/db";
 import { subscriptionsChanged } from "@/lib/server/events";
+import { pgJson, pgText } from "@/lib/server/util";
 import { checkGraph } from "@/lib/server/workflow";
 import { SATURN_MEMORY_ID } from "@/lib/registry";
 
@@ -346,6 +347,6 @@ export async function finishRun(
     await db.query(
         `update workflow_run set status = $3, error = $4, log = $5::jsonb, finished_at = $6
           where id = $1 and user_id = $2`,
-        [id, userId, status, error, JSON.stringify(log), Date.now()],
+        [id, userId, status, pgText(error), pgJson(log), Date.now()],
     );
 }

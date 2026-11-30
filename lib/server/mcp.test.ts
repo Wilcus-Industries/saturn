@@ -214,6 +214,9 @@ describe("mcp (pure)", () => {
         expect(joinScopes([])).toBeNull();
         expect(joinScopes(["read", 1])).toBeNull();
         expect(joinScopes(undefined)).toBeNull();
+        // a stranger's server sizes this; it is parked and stored per flow
+        expect(joinScopes(["s".repeat(8192)])).toBe("s".repeat(8192));
+        expect(joinScopes(["s".repeat(8193)])).toBeNull();
     });
 });
 
@@ -248,6 +251,12 @@ describe("mcp (self-hosted: local servers)", () => {
         for (const r of seen) expect(r.headers.authorization).toBe("Bearer tok");
         for (const r of seen.slice(1)) expect(r.headers["mcp-session-id"]).toBe("sess-1");
         expect(seen[0].headers["mcp-protocol-version"]).toBe("2025-06-18");
+    });
+
+    it("credentials in the server URL go out as Basic auth", async () => {
+        const { origin, seen } = await mcpServer({ "tools/list": () => ({ tools: [{ name: "a" }] }) });
+        expect(await discoverTools(origin.replace("://", "://alice:tok@"), null)).toHaveLength(1);
+        for (const r of seen) expect(r.headers.authorization).toBe(`Basic ${Buffer.from("alice:tok").toString("base64")}`);
     });
 
     /** `while (cursor && …)`: an empty (or non-string) nextCursor ends the
@@ -503,10 +512,10 @@ describe("mcp (hosted: the egress guard)", () => {
 
     it("a redirect to a private address is refused before it is fetched", async () => {
         const urls = stubFetch(() => new Response(null, { status: 307, headers: { location: "http://127.0.0.1:8765/mcp" } }));
-        await expect(discoverTools("https://8.8.8.8/mcp", "tok")).rejects.toThrow("Server URL must be a public host");
+        await expect(discoverTools("https://8.8.8.8/mcp", "tok")).rejects.toThrow("URL must point to a public host");
         expect(urls).toEqual(["https://8.8.8.8/mcp"]);
         // and the start hop itself, with no stub involved at all
-        await expect(callTool("http://127.0.0.1:1/mcp", "t", {}, null)).rejects.toThrow("Server URL must be a public host");
+        await expect(callTool("http://127.0.0.1:1/mcp", "t", {}, null)).rejects.toThrow("URL must point to a public host");
         expect(urls).toHaveLength(1);
     });
 
@@ -535,13 +544,13 @@ describe("mcp (hosted: the egress guard)", () => {
                 : new Response(null, { status: 404 }),
         );
         await expect(beginAuthorize("https://8.8.8.8/mcp", "", "https://saturn.test/cb")).rejects.toThrow(
-            "Server URL must be a public host",
+            "URL must point to a public host",
         );
         expect(urls2.some((u) => u.includes("127.0.0.1"))).toBe(false);
         // ...and so is a token endpoint on a private address
         await expect(
             refreshTokens({ tokenUrl: "http://10.0.0.5/token", clientId: "c", clientSecret: "s", refreshToken: "r", resource: "x" }),
-        ).rejects.toThrow("Server URL must be a public host");
+        ).rejects.toThrow("URL must point to a public host");
         expect(urls2.some((u) => u.includes("10.0.0.5"))).toBe(false);
     });
 });

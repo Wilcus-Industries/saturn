@@ -84,7 +84,7 @@ export default function McpEntryModal({
                 name={"serverUrl"}
                 type={"url"}
                 required
-                placeholder={"https://mcp.example.com or http://127.0.0.1:8765/mcp"}
+                placeholder={"https://mcp.example.com"}
                 value={serverUrl}
                 onChange={(e) => setServerUrl(e.target.value)}
             />

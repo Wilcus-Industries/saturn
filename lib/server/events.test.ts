@@ -213,23 +213,29 @@ describe("the subscription feed", () => {
         expect(inspect(subs)).not.toContain("secret-token");
     });
 
-    // 500 caps scanned *workflows*, so 501 subscribable ones yield 500 — and the
-    // budget is global, so it holds whatever other tests have left behind
-    it("MAX_SUBSCRIPTIONS caps the scan", async () => {
+    // 500 caps scanned *workflows* per user, so 501 subscribable ones yield 500
+    // — and none of them crowds out another user's older workflow
+    it("MAX_SUBSCRIPTIONS caps the scan per user", async () => {
+        const other = await testUser();
         const u = await testUser();
         try {
+            await createWorkflow(other, "older", {
+                nodes: [node("t", "event:telegram-message", { botToken: "123:abc" })],
+                edges: [],
+            });
             const graph = { nodes: [node("d", "event:discord-mentioned", { botToken: "t" })], edges: [] };
             await db.query(
                 `insert into workflow (id, user_id, name, graph, created_at, updated_at)
                  select gen_random_uuid(), $1, 'wf ' || i, $2::jsonb, $3, $3 from generate_series(0, 500) i`,
-                [u, JSON.stringify(graph), Date.now()],
+                [u, JSON.stringify(graph), Date.now() + 60_000],
             );
             subscriptionsChanged();
             const all = await getEventSubscriptions();
-            expect(all).toHaveLength(500);
+            expect(all.filter((s) => s.userId === u)).toHaveLength(500);
+            expect(all.filter((s) => s.userId === other)).toHaveLength(1);
         } finally {
-            // 501 active event workflows would crowd every later feed test
-            await db.query(`delete from "user" where id = $1`, [u]);
+            // 501 active event workflows would bloat every later feed test
+            await db.query(`delete from "user" where id = any($1)`, [[u, other]]);
             subscriptionsChanged();
         }
     });

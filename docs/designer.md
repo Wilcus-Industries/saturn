@@ -250,7 +250,10 @@ bottom `console.tsx` panel — an `image` line renders inline as an `<img>`),
 The designer filters on `trigger === "manual"` so a concurrent cron run's lines
 don't land in the console; `test_run`'s own early failures emit a synthetic
 `run-finished` with that same trigger, or the topbar would stay stuck on "stop"
-for the life of the mount. Events are per user, so another account's runs never
+for the life of the mount. For the same reason a stream reconnect mid-run
+(`lib/ipc.tsx` `RECONNECTED`: a proxy drop, a server restart that took the run
+with it) ends the listening with a "run status unknown, see runs" line — the
+`run-finished` may have been sent while the stream was down. Events are per user, so another account's runs never
 arrive at all — but two of the *same* user's tabs test-running at once can still
 cross: starting a run aborts that user's previous one (`commands.ts` keeps one
 controller per user), and its late `run-finished` can end the other tab's

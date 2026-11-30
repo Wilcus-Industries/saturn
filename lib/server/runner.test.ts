@@ -198,6 +198,35 @@ describe("executeRun", () => {
         expect(events.at(-1)![0]).toBe("run-finished");
     });
 
+    /** The 2 000-unit cap can split an emoji, and a payload can carry a NUL;
+     *  Postgres refuses both in jsonb and text. The run must still finish, with
+     *  the Rust's lossy U+FFFD in their place. */
+    it("a log line with a split surrogate or a NUL still finishes the run", async () => {
+        const u = await testUser();
+        const wf = await createWorkflow(u, "lossy", {
+            nodes: [
+                node("s", "schedule"),
+                node("p", "print", { message: `${"a".repeat(1999)}😀tail` }),
+                // the NUL only exists once the walk decodes it — a graph cannot store one
+                node("v", "string", { value: '{"a":"x\\u0000y"}' }),
+                node("x", "extract", { path: "a" }),
+                node("q", "print", { message: "" }),
+            ],
+            edges: [
+                flow("e1", "s", "out", "p", "in"),
+                flow("e2", "p", "out", "q", "in"),
+                value("e3", "v", "out", "x", "value"),
+                value("e4", "x", "out", "q", "message"),
+            ],
+        });
+        await executeRun(u, wf, "manual", null, null, null);
+        const run = (await latestRun(u, wf.id))!;
+        expect(run.status).toBe("success");
+        expect(run.finished_at).not.toBeNull();
+        expect(texts(run.log)).toContain(`${"a".repeat(1999)}�`);
+        expect(texts(run.log)).toContain("x�y");
+    });
+
     /** The `run_workflow` tool's run (the Rust's `app: None`): persisted, but
      *  silent — a "manual" run-finished would end the designer's own test run. */
     it("a quiet run persists its log and emits nothing", async () => {

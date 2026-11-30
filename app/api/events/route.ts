@@ -2,6 +2,7 @@
 // channel was. One Server-Sent Events stream per tab carries every bus event
 // for the signed-in user, each as one `data:` message holding `{ name, payload }`.
 // The client multiplexes by name; EventSource reconnects on its own.
+import { auth } from "@/lib/auth";
 import { subscribe } from "@/lib/server/bus";
 import { requireUser, Unauthorized } from "@/lib/server/session";
 
@@ -27,23 +28,32 @@ export async function GET(req: Request) {
             const unsubscribe = subscribe(userId, (name, payload) =>
                 send(`data: ${JSON.stringify({ name, payload })}\n\n`),
             );
-            const beat = setInterval(() => send(": ping\n\n"), HEARTBEAT_MS);
+            const end = () => {
+                stop();
+                try {
+                    controller.close();
+                } catch {
+                    // already closed by a cancel
+                }
+            };
+            // The session is checked again on every beat, not only at open: a
+            // signed-out, expired or revoked session must stop receiving this
+            // user's chats and run output. Closing makes EventSource reconnect,
+            // get a 401, and the client goes to /login. A failed check closes
+            // too — the reconnect re-checks. No refresh: this response can no
+            // longer set the cookie a refresh would rewrite.
+            const beat = setInterval(() => {
+                send(": ping\n\n");
+                auth.api.getSession({ headers: req.headers, query: { disableRefresh: true } }).then(
+                    (s) => s?.user.id !== userId && end(),
+                    end,
+                );
+            }, HEARTBEAT_MS);
             stop = () => {
                 clearInterval(beat);
                 unsubscribe();
             };
-            req.signal.addEventListener(
-                "abort",
-                () => {
-                    stop();
-                    try {
-                        controller.close();
-                    } catch {
-                        // already closed by a cancel
-                    }
-                },
-                { once: true },
-            );
+            req.signal.addEventListener("abort", end, { once: true });
             // a first byte so proxies commit to streaming right away
             send(": open\n\n");
         },

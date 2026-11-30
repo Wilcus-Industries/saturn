@@ -283,6 +283,21 @@ describe("sessions", () => {
         expect(await getMessages(u, chat.id)).toHaveLength(4);
     });
 
+    /** Postgres refuses a NUL and a lone surrogate in text and jsonb, where the
+     *  Rust's SQLite stored them — a reply cut through an emoji must still land
+     *  whole, both rows of it, as U+FFFD. */
+    it("an exchange with a NUL or a split surrogate persists whole", async () => {
+        const u = await testUser();
+        const chat = await createSession(u, "lossy");
+        await recordExchange(u, chat.id, "a\u0000b", "reply\ud83d");
+        const stored = await getMessages(u, chat.id);
+        expect(stored.map((m) => [m.role, m.content])).toEqual([
+            ["user", "a�b"],
+            ["assistant", "reply�"],
+        ]);
+        expect((stored[1].parts as { text: string }[])[0].text).toBe("reply�");
+    });
+
     it("parts group by kind until something interrupts", () => {
         const parts: Record<string, unknown>[] = [];
         grow(parts, "reasoning", "hm");
@@ -500,6 +515,11 @@ describe("the shell", () => {
         const state = await grant(u, "run_command", "write", true);
         expect(state.some((t) => t.name === "run_command")).toBe(false);
         expect(offered(state)).not.toContain("run_command");
+        // …and a hosted save cannot store one to wake later, when the operator
+        // turns self-hosting on
+        env.selfHosted = true;
+        expect((await toolState(u)).find((t) => t.name === "run_command")?.enabled).toBe(false);
+        env.selfHosted = false;
 
         const marker = path.join(tmpdir(), `saturn-hosted-${crypto.randomUUID()}`);
         const forged: McpTool[] = [...state, { name: "run_command", access: "write", enabled: true, readOnly: false }];
@@ -618,9 +638,11 @@ describe("a turn", () => {
         offB();
 
         const frames = events.filter(([n]) => n === "saturn-delta").map(([, p]) => p as { t: string; d: string });
-        expect(frames.map((f) => f.t)).toEqual(["r", "ts", "te", "c", "c"]);
-        expect(JSON.parse(frames[2].d)).toMatchObject({ id: "c1", ok: true });
-        expect(JSON.parse(JSON.parse(frames[2].d).result)[0].name).toBe("nightly digest");
+        // a typed turn opens with `u` too: another tab has no optimistic echo
+        expect(frames.map((f) => f.t)).toEqual(["u", "r", "ts", "te", "c", "c"]);
+        expect(frames[0].d).toBe("what do I have?");
+        expect(JSON.parse(frames[3].d)).toMatchObject({ id: "c1", ok: true });
+        expect(JSON.parse(JSON.parse(frames[3].d).result)[0].name).toBe("nightly digest");
         expect(events.slice(-2).map(([n]) => n)).toEqual(["saturn-done", "data-changed"]);
         expect(events.at(-2)![1]).toEqual({ sessionId: chat.id });
         expect(foreign).toEqual([]);

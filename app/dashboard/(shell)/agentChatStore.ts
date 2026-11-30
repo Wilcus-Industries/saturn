@@ -156,14 +156,17 @@ function patchLast(id: string, fn: (m: Assistant) => void) {
 // NDJSON stream used, so this is unchanged. Every payload parse is guarded: a
 // malformed frame is dropped, never thrown, so the stream survives it.
 function apply(sid: string, t: string, d: string) {
-    // Nested turns only (a `saturn-agent` node): nothing in this window called
-    // `send()`, so the optimistic user+assistant echo never happened and every
-    // later frame would have no assistant row to land in. This frame IS that
-    // echo — and the only thing that lights the working indicator for a turn
-    // the user started from Discord rather than the composer.
+    // Every turn opens with this frame, but it only matters where nothing in
+    // this window called `send()`: a nested turn (a `saturn-agent` node) or a
+    // turn typed in another tab or device. There the optimistic user+assistant
+    // echo never happened and every later frame would land in the previous
+    // reply. This frame IS that echo — and what lights the working indicator.
+    // The sending tab set `streaming` synchronously in `send()` and has
+    // already echoed, so it skips the frame; the server's turn claim means no
+    // other turn can open into a slot that is genuinely mid-stream.
     if (t === "u") {
         const s = slots.get(sid);
-        if (!s) return;
+        if (!s || s.streaming) return;
         s.messages = [...s.messages, { role: "user", content: d }, { role: "assistant", parts: [] }];
         s.streaming = true;
         emit();

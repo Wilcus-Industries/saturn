@@ -106,7 +106,7 @@ layers:
 Both run on the first hop **and on every redirect**, through a manual loop
 (`redirect: "manual"`, max 5; 301/302/303 downgrade to GET and drop the body).
 Header names are charset-checked and CRLF-rejected, hop-by-hop headers and `host`
-refused, the response read capped at 1 MiB, the whole request bounded by
+silently dropped (the client owns them), the response read capped at 1 MiB, the whole request bounded by
 a 20s deadline. `http.send` is the template for any future sender fetching an
 attacker-influenced URL.
 
@@ -156,8 +156,9 @@ one transport serves everyone, each subscription carries its owner, its
 variables resolve against that owner only, and its deliveries run as that owner.
 `provider` is the routing key each transport filters on; `botToken` is the
 connection-grouping key. Webhook events are not in the feed at all, so their
-workflows stay off the `MAX_SUBSCRIPTIONS = 500` budget (one budget for the
-whole server — a `ponytail:` comment says so) and out of every poller.
+workflows stay off the `MAX_SUBSCRIPTIONS = 500` budget (per user, so no
+account can crowd out another's; there is no ceiling across users — a
+`ponytail:` comment says so) and out of every poller.
 
 The feed is cached in-process for 60s. `subscriptionsChanged()` drops the cache
 and wakes every listener registered with `onSubscriptionsChanged`; the
@@ -274,7 +275,11 @@ advanced by one user's poll must never swallow the other's events, and one
 user's PAT must never read for another. "The PAT changed" is not signalled: each
 pass re-reads every watching user's PAT, and a 401 tombstone holds only while the
 stored value is the one that failed. `set_github_pat` also pokes
-`subscriptionsChanged()` so a new PAT is picked up within seconds.
+`subscriptionsChanged()` so the next pass re-reads a new PAT within seconds —
+but a watch already parked on a 404 (what GitHub answers for a private repo with
+no token), on the poll itself or on a push watch's default-branch lookup, keeps its 15-minute retry
+(`NOT_FOUND_RETRY_MS`), so adding a PAT for a private repo takes effect on that
+timer, as it did on the desktop.
 
 Three things are load-bearing:
 
