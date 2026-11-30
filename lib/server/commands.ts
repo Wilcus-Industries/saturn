@@ -1,22 +1,481 @@
 // Every RPC the browser can make: command name → handler. This is what
 // `main.rs`'s `#[tauri::command]` functions and `generate_handler!` were, and
-// `app/api/rpc/[cmd]/route.ts` is the only caller. Names, argument names and
-// returned JSON shapes are the Tauri ones, unchanged, so the pages barely move.
+// `app/api/rpc/[cmd]/route.ts` is the only caller. Names, argument names (the
+// camelCase keys the pages passed to Tauri's `invoke`) and returned JSON shapes
+// are the Tauri ones, unchanged, so the pages barely move.
 //
 // The rules every entry keeps:
 //   - The route has already authenticated; a handler receives the caller's
 //     `userId` and must scope every read and write to it.
+//   - A handler is a few lines: check the arguments, call the lib/server entry
+//     point. No business logic here — validation, caps and the
+//     `subscriptionsChanged()` wake live on the store/registry methods, so no
+//     future command or Saturn tool can route around them.
 //   - A handler returns a value or throws an Error whose message is meant for
 //     the user (Rust's `Err(String)`) — the route sends it as `{ error }`.
 //     Expected failures are never anything else, and a raw pg or fetch message
 //     must not stand in for a curated one.
-//   - `args` is untrusted JSON from the browser: check every field's type, and
-//     every id with the uuid check before it reaches SQL (`main.rs` `check_id`,
-//     "Invalid id"). Postgres would throw 22P02 on a malformed uuid; a typo'd id
-//     should read as "invalid", not as a database error or "already deleted".
+//   - `args` is untrusted JSON from the network: check every field's type, and
+//     every id with the uuid check before it reaches SQL (`checkId`, "Invalid
+//     id"). Postgres throws 22P02 on a malformed uuid; a typo'd id should read
+//     as "invalid", not as a database error or "already deleted".
+//   - A mutation made through a command emits no `data-changed`: its caller
+//     awaits it and refetches (lib/ipc.tsx). Only mutations nobody is awaiting —
+//     a background run, a Saturn turn — emit it, from runner.ts and saturn.ts.
+//
+// Not ported: `autostart_enabled` / `set_autostart` (a macOS login item — there
+// is no host app to launch), and everything in main.rs's `main()` (the tray,
+// single-instance, window lifetime). The four background loops it started are
+// `background.ts`'s, started from instrumentation.ts.
+import { UUID_RE } from "@/lib/registry";
+import { emit } from "@/lib/server/bus";
 import { env } from "@/lib/server/env";
+import { subscriptionsChanged } from "@/lib/server/events";
+import { beginMcpConnect, webhookUrl } from "@/lib/server/inbound";
+import { discoverTools, McpAuthRequired } from "@/lib/server/mcp";
+import { countMemoryItems, deleteMemoryItem, listMemoryItems, wipeMemoryStore } from "@/lib/server/memory";
+import { listModels, type Model } from "@/lib/server/openrouter";
+import { CLAUDE_CODE, OPENROUTER, probeClaudeCode } from "@/lib/server/providers";
+import {
+    deleteEntry,
+    freshMcpToken,
+    getUserRegistry,
+    importSkill,
+    MAX_TOKEN,
+    mcpSecrets,
+    mergeTools,
+    parseTools,
+    saveEntry,
+    saveMcpServer,
+    saveVariable,
+    setMcpTools,
+    setSaturnTools,
+} from "@/lib/server/registry";
+import { executeRun } from "@/lib/server/runner";
+import {
+    cancelSession,
+    createSession,
+    deleteSession,
+    getMessages,
+    listSessions,
+    renameSession,
+    saturnBranch,
+    saturnCwd,
+    sendTurn,
+    setSessionCwd,
+} from "@/lib/server/saturn";
+import { has, Secret, set } from "@/lib/server/secrets";
+import {
+    createWorkflowWith,
+    deleteWorkflow,
+    listRuns,
+    listWorkflowCards,
+    setActive,
+    setGraph,
+    updateWorkflowMeta,
+    workflow,
+} from "@/lib/server/store";
+import { errMsg } from "@/lib/server/util";
+import { validateGraph } from "@/lib/server/workflow";
 
-export const commands: Record<string, (userId: string, args: Record<string, unknown>) => Promise<unknown>> = {
+type Args = Record<string, unknown>;
+
+// --- argument checks ---------------------------------------------------------
+// What Tauri's serde deserialize of each parameter did, and what the network
+// now needs said out loud: a missing or mistyped key is refused before the
+// handler body runs, with a message naming the key.
+
+const bad = (key: string) => new Error(`Invalid argument: ${key}`);
+
+/** A Rust `String` parameter. */
+function str(a: Args, key: string): string {
+    const v = a[key];
+    if (typeof v !== "string") throw bad(key);
+    return v;
+}
+
+/** A Rust `Option<String>`: absent and `null` are both `None`. */
+function optStr(a: Args, key: string): string | null {
+    const v = a[key];
+    if (v === undefined || v === null) return null;
+    if (typeof v !== "string") throw bad(key);
+    return v;
+}
+
+/** A Rust `bool`. */
+function bool(a: Args, key: string): boolean {
+    const v = a[key];
+    if (typeof v !== "boolean") throw bad(key);
+    return v;
+}
+
+/** A Rust `serde_json::Value`: any JSON, including `null` — but present. */
+function json(a: Args, key: string): unknown {
+    if (!(key in a)) throw bad(key);
+    return a[key];
+}
+
+/** The id shape every workflow command checks before it reaches SQL (main.rs
+ *  `check_id`). Postgres throws 22P02 on a malformed uuid; a typo'd id must read
+ *  as "invalid", not as a database error or "already deleted". */
+function checkId(id: string): string {
+    if (!UUID_RE.test(id)) throw new Error("Invalid id");
+    return id;
+}
+
+/**
+ * `parseWorkflowFields` — shared by create and update, and it has to stay
+ * shared. The create path dropping the emoji and description the modal submits,
+ * or skipping the blank-name check, is exactly what happens when only one of the
+ * two gets ported.
+ */
+function parseMeta(name: string, emoji: string | null, description: string | null): [string, string, string] {
+    name = name.trim();
+    if (!name) throw new Error("Name is required");
+    return [name, emoji?.trim() || "⚙️", (description ?? "").trim()];
+}
+
+/**
+ * Trim, then cap. Both halves matter:
+ *
+ * - a key pasted with a trailing newline is stored verbatim otherwise, and then
+ *   fails at OpenRouter as an opaque 401 that looks nothing like its cause;
+ * - trimming to empty means "keep the stored value", which is the write-only
+ *   convention's blank case — so whitespace-only input correctly changes nothing.
+ *
+ * The cap lives here rather than in `secrets.set`, which also writes the MCP
+ * OAuth blob — legitimately larger than a token. Same ceiling (`MAX_TOKEN`) as
+ * `registry.saveVariable` and `saveMcpServer`.
+ */
+function trimmedSecret(value: string | null, tooLong: string): string | null {
+    const v = value?.trim() ?? null;
+    if ((v ?? "").length > MAX_TOKEN) throw new Error(tooLong);
+    return v;
+}
+
+// --- test runs -----------------------------------------------------------------
+
+// Shared across module copies (route handlers vs instrumentation), as bus.ts is.
+const g = globalThis as typeof globalThis & { __saturnTestRuns?: Map<string, AbortController> };
+
+/**
+ * The designer's stop button, one per USER — the desktop's single
+ * `TEST_RUN_CANCEL` flag, made per tenant. Not a map keyed by run id: the
+ * designer refuses to start a second test run while one is going, and it is the
+ * only surface that can start one at all. A fresh controller per run, so a stop
+ * can never leak into the next one; starting a run aborts that user's previous
+ * one (a second tab), which is what the one global flag amounted to.
+ */
+const testRuns = (g.__saturnTestRuns ??= new Map<string, AbortController>());
+
+// --- models ----------------------------------------------------------------------
+
+/** One provider's slice of the model picker — `Provider.id` and `Provider.name`
+ *  verbatim, so the client never re-derives the `claude-code/` slug prefix that
+ *  `providers.resolve` owns. */
+type ProviderModels = { provider: string; label: string; models: Model[] };
+
+/** One tile in Settings' provider grid. `enabled` means connected: a stored key
+ *  for OpenRouter, a reachable local server for Claude Code. */
+type ProviderStatus = { id: string; name: string; enabled: boolean };
+
+// --- the command map ---------------------------------------------------------------
+
+export const commands: Record<string, (userId: string, args: Args) => Promise<unknown>> = {
     /** What this server allows, for the pages that hide the shell, cwd and local providers when hosted. */
     server_info: async () => ({ selfHosted: env.selfHosted }),
+
+    // --- workflows ---
+
+    /** The workflow list, each card carrying its newest run. Does NOT include
+     *  the graph — the cards never draw it and it is the largest column. */
+    list_workflows: async (u) => listWorkflowCards(u),
+
+    /** The designer's page load. `Not found` is an ordinary error — a stale tab
+     *  pointing at a deleted workflow is a normal thing to hit. */
+    get_workflow: async (u, a) => {
+        const wf = await workflow(u, checkId(str(a, "id")));
+        if (!wf) throw new Error("Not found");
+        return wf;
+    },
+
+    create_workflow: async (u, a) => {
+        const [name, emoji, description] = parseMeta(str(a, "name"), optStr(a, "emoji"), optStr(a, "description"));
+        const graph = a.graph ?? { nodes: [], edges: [] };
+        return createWorkflowWith(u, name, emoji, description, graph);
+    },
+
+    /** Metadata only — the graph, and the schedule inside it, belong to `save_workflow`. */
+    update_workflow: async (u, a) => {
+        const id = checkId(str(a, "id"));
+        const [name, emoji, description] = parseMeta(str(a, "name"), str(a, "emoji"), str(a, "description"));
+        if (!(await updateWorkflowMeta(u, id, name, emoji, description))) throw new Error("Not found");
+    },
+
+    /** The designer's autosave. Validation and the `subscriptionsChanged()` wake
+     *  both live in `store.setGraph` so no future caller can save a graph past them. */
+    save_workflow: async (u, a) => {
+        const id = checkId(str(a, "id"));
+        if (!(await setGraph(u, id, json(a, "graph")))) throw new Error("Not found");
+    },
+
+    /** Deep validation for the designer's issues panel and per-node dots — the
+     *  one implementation there is. `byKey` is deliberately NOT an argument:
+     *  `workflow.validateGraph` rebuilds it from the database, which is what
+     *  makes the designer and the run pipeline *unable* to disagree about the
+     *  same graph. Advisory only — `save_workflow` keeps `checkGraph` and nothing
+     *  more, because the designer autosaves half-wired graphs constantly. */
+    validate_graph: async (u, a) => validateGraph(u, json(a, "graph")),
+
+    /** `active` gates scheduled and event execution only — a test run still
+     *  works when it is off. Explicit desired state, so a double-click is idempotent. */
+    set_workflow_active: async (u, a) => {
+        const id = checkId(str(a, "id"));
+        if (!(await setActive(u, id, bool(a, "active")))) throw new Error("Not found");
+    },
+
+    /** Idempotent: a workflow another tab already deleted is not an error. */
+    delete_workflow: async (u, a) => deleteWorkflow(u, checkId(str(a, "id"))),
+
+    /** Run history for one workflow, newest first. 50 was the TypeScript's fixed
+     *  page size and stays the default. */
+    list_runs: async (u, a) => {
+        const workflowId = checkId(str(a, "workflowId"));
+        const limit = a.limit ?? 50;
+        if (!Number.isSafeInteger(limit)) throw bad("limit");
+        return listRuns(u, workflowId, Math.min(Math.max(limit as number, 1), 200));
+    },
+
+    /**
+     * Test-runs a workflow. Returns as soon as the run is started; console lines
+     * arrive as `run-log` events while it walks, the extract path-picker's
+     * per-port samples as `run-value`, and `run-finished` closes it out — all
+     * emitted by `executeRun` to this user.
+     *
+     * `entryNodeIds` is the event node the designer selected — a test run starts
+     * from exactly one entry point, not from every event node in the graph.
+     * Sample event payloads are not passed in: `executeRun` seeds every event
+     * node from `events.samplePayload`, i.e. from the transports' own builders.
+     */
+    test_run: async (u, a) => {
+        const workflowId = checkId(str(a, "workflowId"));
+        const ids = a.entryNodeIds ?? null;
+        if (ids !== null && !(Array.isArray(ids) && ids.every((s) => typeof s === "string"))) {
+            throw bad("entryNodeIds");
+        }
+        const wf = await workflow(u, workflowId);
+        if (!wf) throw new Error("workflow not found");
+        testRuns.get(u)?.abort();
+        const run = new AbortController();
+        testRuns.set(u, run);
+        void executeRun(u, wf, "manual", ids, null, run.signal)
+            .catch((e) => {
+                const error = errMsg(e);
+                console.error(`[run] ${error}`);
+                // executeRun's own failures (a malformed graph, a failed row
+                // write) throw before it can emit `run-finished`, and the
+                // designer clears `running` on nothing else — so the topbar
+                // would stay on "stop" and every later test run would be
+                // blocked for the life of the mount. Same payload shape as the
+                // normal close-out, and `trigger` must be "manual" or the
+                // designer's filter drops it on the floor.
+                emit(u, "run-finished", { runId: null, trigger: "manual", status: "error", error });
+            })
+            .finally(() => {
+                if (testRuns.get(u) === run) testRuns.delete(u);
+            });
+    },
+
+    /** Stops this user's test run. Cooperative: the interpreter checks the
+     *  signal between flow steps and between agent turns/tool calls, so the run
+     *  unwinds with "run stopped". Always succeeds — stopping nothing is a no-op. */
+    stop_run: async (u) => testRuns.get(u)?.abort(),
+
+    // --- saturn agent ---
+
+    /** Streams one Saturn Agent turn. Returns as soon as the turn is started —
+     *  `saturn.sendTurn` checks ownership and claims the chat first, so "Not
+     *  found" and "already has a turn running" still reach this caller — then
+     *  `saturn-delta` frames stream, `saturn-done` closes it out, and
+     *  `data-changed` follows (a turn mutates the user's data behind their back). */
+    saturn_send: async (u, a) =>
+        sendTurn(u, {
+            sessionId: str(a, "sessionId"),
+            model: str(a, "model"),
+            reasoning: optStr(a, "reasoning"),
+            text: str(a, "text"),
+            workflowId: optStr(a, "workflowId"),
+        }),
+
+    /** Stops the turn streaming in ONE session — per session because a turn
+     *  keeps running when the user switches chats, so the one they land on can
+     *  start its own. Always succeeds; stopping nothing is a no-op. */
+    saturn_stop: async (u, a) => cancelSession(u, str(a, "sessionId")),
+
+    saturn_list_sessions: async (u) => listSessions(u),
+    saturn_create_session: async (u, a) => createSession(u, optStr(a, "name")),
+    saturn_rename_session: async (u, a) => renameSession(u, str(a, "id"), str(a, "name")),
+    saturn_delete_session: async (u, a) => deleteSession(u, str(a, "id")),
+    saturn_get_messages: async (u, a) => getMessages(u, str(a, "sessionId")),
+
+    /** Saturn Agent's own builtin tools, saved exactly like an MCP server's
+     *  allowlist: the same `parseTools` trust boundary, the same
+     *  `{name, access, enabled}` submission, the same tri-state. The list
+     *  arrives whole, so a tool the client drops is simply off — and one it
+     *  invents is discarded on the way back out by `saturn.mergeTools`. */
+    saturn_save_tools: async (u, a) => setSaturnTools(u, parseTools(str(a, "tools"))),
+
+    // the chat's working directory, its branch, and the picker's write — all
+    // self-hosted only; saturn.ts owns that gate and the path rules
+    saturn_cwd: async (u, a) => saturnCwd(u, str(a, "sessionId")),
+    saturn_branch: async (u, a) => saturnBranch(u, str(a, "sessionId")),
+    saturn_set_cwd: async (u, a) => setSessionCwd(u, str(a, "sessionId"), str(a, "cwd")),
+
+    // --- secrets ---
+
+    /** The whole read path for the OpenRouter key: a boolean. The key itself
+     *  never crosses the wire — that is the write-only convention. */
+    has_openrouter_key: async (u) => has(u, Secret.OpenRouterKey),
+
+    /** Blank keeps the stored key, `clear` removes it. */
+    set_openrouter_key: async (u, a) => {
+        const value = trimmedSecret(optStr(a, "value"), "Key too long");
+        await set(u, Secret.OpenRouterKey, value, bool(a, "clear"));
+    },
+
+    /** The GitHub poller's PAT, same write-only convention. Optional for push,
+     *  issue, pr and release — those poll public repos at the 60 req/hr
+     *  unauthenticated budget instead of 5,000. **Required for `github-star`**,
+     *  which cannot 304 and would overrun that budget on its own. */
+    has_github_pat: async (u) => has(u, Secret.GithubPat),
+
+    set_github_pat: async (u, a) => {
+        const value = trimmedSecret(optStr(a, "value"), "Token too long");
+        await set(u, Secret.GithubPat, value, bool(a, "clear"));
+        // Not in the Rust, which re-read the Keychain on its next pass (up to
+        // 30s, or 300s under X-Poll-Interval). The only wake the poller has is
+        // the subscription feed's; it is debounced, and also nudges the other
+        // two transports, which costs one feed scan.
+        subscriptionsChanged();
+    },
+
+    // --- models ---
+
+    /**
+     * The model picker's catalogue, grouped by provider.
+     *
+     * **A provider that is not connected is absent from the list** — that IS the
+     * "don't render a section you can't use" rule, so no caller branches on
+     * credentials. An empty list means nothing is connected at all (the toolbox
+     * hints at settings); an entry whose `models` is empty means connected but
+     * the fetch failed, which falls back to the blank model chip. Claude Code is
+     * only ever present self-hosted (`probeClaudeCode` is null otherwise).
+     */
+    list_models: async (u) => {
+        const hasKey = await has(u, Secret.OpenRouterKey);
+        const [remote, local] = await Promise.all([
+            // a failed fetch is [], not an error: connected-but-empty is a
+            // distinct UI state
+            hasKey ? listModels().catch(() => []) : [],
+            probeClaudeCode(false),
+        ]);
+        const out: ProviderModels[] = [];
+        if (hasKey) out.push({ provider: OPENROUTER.id, label: OPENROUTER.name, models: remote });
+        if (local) out.push({ provider: CLAUDE_CODE.id, label: CLAUDE_CODE.name, models: local });
+        return out;
+    },
+
+    /** Shares `list_models`' probe cache, so opening Settings costs one round
+     *  trip. `refresh` bypasses that cache — the modal's re-check button must not
+     *  be answered from it. OpenRouter first: the frontend renders in order. The
+     *  Claude Code tile exists only self-hosted: a hosted server neither lists
+     *  nor probes a local provider (contract §5). */
+    provider_status: async (u, a) => {
+        const refresh = bool(a, "refresh");
+        const out: ProviderStatus[] = [
+            { id: OPENROUTER.id, name: OPENROUTER.name, enabled: await has(u, Secret.OpenRouterKey) },
+        ];
+        if (env.selfHosted) {
+            out.push({ id: CLAUDE_CODE.id, name: CLAUDE_CODE.name, enabled: (await probeClaudeCode(refresh)) !== null });
+        }
+        return out;
+    },
+
+    // --- registry ---
+
+    list_registry: async (u) => getUserRegistry(u),
+
+    save_mcp_server: async (u, a) =>
+        saveMcpServer(
+            u,
+            optStr(a, "id"),
+            str(a, "name"),
+            str(a, "serverUrl"),
+            str(a, "authToken"),
+            bool(a, "clearToken"),
+            str(a, "tools"),
+        ),
+
+    save_skill: async (u, a) =>
+        saveEntry(u, "skill", optStr(a, "id"), str(a, "name"), str(a, "emoji"), str(a, "description")),
+
+    /** The browser reads the file and sends its name and text — the server never
+     *  reads a path the user names (contract §5). */
+    import_skill: async (u, a) => importSkill(u, str(a, "filename"), str(a, "text")),
+
+    save_memory_store: async (u, a) =>
+        saveEntry(u, "memory", optStr(a, "id"), str(a, "name"), str(a, "emoji"), str(a, "description")),
+
+    save_variable: async (u, a) =>
+        saveVariable(u, optStr(a, "id"), str(a, "name"), str(a, "value"), bool(a, "clearValue"), bool(a, "secret")),
+
+    delete_registry_entry: async (u, a) => deleteEntry(u, str(a, "id")),
+
+    /**
+     * Connects to an MCP server and merges its advertised tools into the stored
+     * allowlist. Returns the merged tool count.
+     *
+     * A 401 with no *manual* token starts the interactive OAuth flow — and that
+     * is the one place this differs from main.rs, which ran the whole flow
+     * inline over a loopback redirect. Here it returns `{ authorizeUrl }`: the
+     * browser navigates there, and app/api/mcp/oauth/callback finishes the job
+     * (exchange, store, discover, merge). That keeps Connect one button for both
+     * kinds of server, and is also the only way back from a revoked grant.
+     */
+    discover_mcp_tools: async (u, a) => {
+        const entry = await mcpSecrets(u, str(a, "id"));
+        if (!entry) throw new Error("Not found");
+        const [token] = await freshMcpToken(u, entry);
+        let discovered;
+        try {
+            discovered = await discoverTools(entry.serverUrl, token);
+        } catch (e) {
+            // a 401 while holding the user's *manual* token is the server
+            // rejecting that token, not an invitation to authorize. A 401 on an
+            // OAuth token means the grant is gone — re-authorizing is the whole
+            // way back, since nothing else clears a stale set.
+            if (e instanceof McpAuthRequired && entry.authToken === null) {
+                return { authorizeUrl: await beginMcpConnect(u, entry.id, e.challenge) };
+            }
+            throw e;
+        }
+        const merged = mergeTools(entry.tools, discovered);
+        await setMcpTools(u, entry.id, merged);
+        return merged.length;
+    },
+
+    // --- memory ---
+
+    list_memory_items: async (u, a) => listMemoryItems(u, str(a, "entryId"), str(a, "q")),
+    count_memory_items: async (u) => countMemoryItems(u),
+    /** `id` is `MemoryItemRow.id`. */
+    delete_memory_item: async (u, a) => deleteMemoryItem(u, str(a, "id")),
+    /** Empties a store without deleting it. The store's own row stays, so every
+     *  node wired to it keeps resolving. */
+    wipe_memory_store: async (u, a) => wipeMemoryStore(u, checkId(str(a, "entryId"))),
+
+    // --- new with the web port ---
+
+    /** The `event:webhook` node's public URL, minting its secret on first call. */
+    webhook_url: async (u, a) => webhookUrl(u, str(a, "workflowId")),
 };

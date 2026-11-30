@@ -343,7 +343,7 @@ export async function executeRun(
     // literally and each sender's own validator rejects it.
     const lookup = variableLookup(userId);
     const effects: Effects = {
-        send: (provider, config, message) => execute(provider, config, message, lookup),
+        send: (provider, config, message) => execute(provider, config, message, lookup, signal),
         model: (req) => executeAgentTurn(userId, rows, req),
         tool: (isMemory, entryId, toolName, input) => executeTool(userId, isMemory, entryId, toolName, input),
         // The `saturn-agent` node: one whole Saturn Agent turn. The interpreter

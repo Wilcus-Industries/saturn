@@ -320,7 +320,10 @@ export async function mcpSecrets(userId: string, id: string): Promise<McpSecrets
 // too). ponytail: a caller whose `entry` snapshot predates a refresh that has
 // already finished still refreshes with the rotated-away token; re-read the set
 // inside the flight if that shows up.
-const refreshing = new Map<string, Promise<McpOauth>>();
+// On globalThis, as bus.ts is: scheduled runs live in instrumentation.ts's
+// bundle and test runs in the route handlers', and both must share one flight.
+const gr = globalThis as typeof globalThis & { __saturnMcpRefreshing?: Map<string, Promise<McpOauth>> };
+const refreshing = (gr.__saturnMcpRefreshing ??= new Map<string, Promise<McpOauth>>());
 
 /**
  * Bearer token for a server-side MCP call: a manual token wins, otherwise the

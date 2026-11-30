@@ -322,7 +322,7 @@ export async function substituteVariables(
 
 const cfg = (config: Record<string, string>, key: string): string => (config[key] ?? "").trim();
 
-type Sender = (config: Record<string, string>, message: string) => Promise<string>;
+type Sender = (config: Record<string, string>, message: string, signal: AbortSignal | null) => Promise<string>;
 const SENDERS: Record<string, Sender> = {
     "discord-webhook": sendDiscordWebhook,
     "discord-send-message": sendDiscordMessage,
@@ -330,7 +330,9 @@ const SENDERS: Record<string, Sender> = {
     "discord-typing": sendDiscordTyping,
     "telegram-send-message": sendTelegramMessage,
     "telegram-typing": sendTelegramTyping,
-    "http-request": sendHttp,
+    // the one sender aimed at an arbitrary, possibly slow URL — the run's stop
+    // button reaches its fetch; the platform senders stay on their 15s timeout
+    "http-request": (config, _message, signal) => sendHttp(config, signal),
 };
 
 /**
@@ -343,6 +345,7 @@ export async function execute(
     config: Record<string, string>,
     message: string,
     lookup: VariableLookup,
+    signal: AbortSignal | null = null,
 ): Promise<string> {
     // own-property only: "constructor" or "__proto__" must not resolve to a sender
     if (!Object.hasOwn(SENDERS, providerId)) throw new Error("unknown integration");
@@ -358,5 +361,5 @@ export async function execute(
         );
     }
     const [resolved, msg] = await substituteVariables(config, message, lookup);
-    return SENDERS[providerId](resolved, msg);
+    return SENDERS[providerId](resolved, msg, signal);
 }

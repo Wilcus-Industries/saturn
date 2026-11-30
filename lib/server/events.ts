@@ -60,6 +60,7 @@ import type { WorkflowGraph, WorkflowNode } from "@/lib/workflow";
 import { db } from "@/lib/server/db";
 import { samplePayload as discordSample } from "@/lib/server/gateway";
 import { samplePayload as githubSample } from "@/lib/server/github";
+import { samplePayload as webhookSample } from "@/lib/server/inbound";
 import { substituteVariables } from "@/lib/server/integrations";
 import { variableLookup } from "@/lib/server/registry";
 import { executeRun } from "@/lib/server/runner";
@@ -121,8 +122,8 @@ function transportEvent(nodeType: string): EventDescriptor | null {
  * *production* builder its transport dispatches through — there is no second
  * definition of a payload shape anywhere.
  *
- * null for a node type nothing builds: `event:webhook` (its payload is whatever
- * the caller POSTs) and the non-event nodes callers pass in blind.
+ * null for a node type nothing builds: the non-event nodes callers pass in
+ * blind.
  */
 export function samplePayload(nodeType: string): string | null {
     switch (nodeType) {
@@ -130,6 +131,8 @@ export function samplePayload(nodeType: string): string | null {
             return discordSample();
         case "event:telegram-message":
             return telegramSample();
+        case "event:webhook":
+            return webhookSample();
         default:
             return nodeType.startsWith("event:") ? githubSample(nodeType.slice("event:".length)) : null;
     }
@@ -296,7 +299,15 @@ async function loadEventSubscriptions(): Promise<EventSubscription[]> {
     return subscriptions;
 }
 
-let cache: { at: number; subs: Promise<readonly EventSubscription[]> } | null = null;
+// On globalThis, as bus.ts is: Next bundles instrumentation.ts (where the
+// transports listen) apart from the route handlers (where every mutation calls
+// `subscriptionsChanged()`), so a module-level cache and listener set would be
+// two of each, and a save would neither drop the transports' feed nor wake them.
+type Feed = { at: number; subs: Promise<readonly EventSubscription[]> };
+const g = globalThis as typeof globalThis & {
+    __saturnEvents?: { cache: Feed | null; listeners: Set<() => void> };
+};
+const shared = (g.__saturnEvents ??= { cache: null, listeners: new Set() });
 
 /**
  * The whole feed, memoized for `CACHE_TTL_MS`. The transports each ask for
@@ -309,16 +320,15 @@ let cache: { at: number; subs: Promise<readonly EventSubscription[]> } | null = 
  * down on a result that no longer lists it. A failed read is never cached.
  */
 export function getEventSubscriptions(): Promise<readonly EventSubscription[]> {
+    const cache = shared.cache;
     if (cache && Date.now() - cache.at < CACHE_TTL_MS) return cache.subs;
     const entry = { at: Date.now(), subs: loadEventSubscriptions() as Promise<readonly EventSubscription[]> };
-    cache = entry;
+    shared.cache = entry;
     entry.subs.catch(() => {
-        if (cache === entry) cache = null;
+        if (shared.cache === entry) shared.cache = null;
     });
     return entry.subs;
 }
-
-const listeners = new Set<() => void>();
 
 /**
  * Wakes on every `subscriptionsChanged()`. Register it **before** the first
@@ -331,8 +341,8 @@ const listeners = new Set<() => void>();
  * (~2s) on its side, which it already did.
  */
 export function onSubscriptionsChanged(fn: () => void): () => void {
-    listeners.add(fn);
-    return () => listeners.delete(fn);
+    shared.listeners.add(fn);
+    return () => shared.listeners.delete(fn);
 }
 
 /**
@@ -342,8 +352,8 @@ export function onSubscriptionsChanged(fn: () => void): () => void {
  * it does.
  */
 export function subscriptionsChanged(): void {
-    cache = null;
-    for (const fn of listeners) {
+    shared.cache = null;
+    for (const fn of shared.listeners) {
         // a listener that throws must not turn the caller's committed write into
         // an error — the Rust `send_modify` could not fail either
         try {

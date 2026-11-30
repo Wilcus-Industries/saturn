@@ -217,15 +217,15 @@ function parseHeaders(raw: string): Record<string, string> {
  * `status` with an if node), not errors. Throws a user-facing message prefixed
  * "http request: " so the console and the run log can render it.
  */
-export async function send(config: Record<string, string>): Promise<string> {
+export async function send(config: Record<string, string>, signal: AbortSignal | null = null): Promise<string> {
     try {
-        return await sendInner(config);
+        return await sendInner(config, signal);
     } catch (e) {
         throw new Error(`http request: ${errMsg(e)}`);
     }
 }
 
-async function sendInner(config: Record<string, string>): Promise<string> {
+async function sendInner(config: Record<string, string>, signal: AbortSignal | null): Promise<string> {
     const get = (k: string) => config[k] ?? "";
 
     const method = get("method").trim().toUpperCase() || "GET";
@@ -266,8 +266,9 @@ async function sendInner(config: Record<string, string>): Promise<string> {
                 headers,
                 body: curMethod === "GET" ? undefined : curBody,
                 redirect: "manual",
-                // bounds this hop, including the final body read below
-                signal: AbortSignal.timeout(Math.min(remaining, SEND_TIMEOUT_MS)),
+                // bounds this hop, including the final body read below; the
+                // run's stop button cuts it short too
+                signal: AbortSignal.any([AbortSignal.timeout(Math.min(remaining, SEND_TIMEOUT_MS)), ...(signal ? [signal] : [])]),
             });
         } catch (e) {
             throw new Error(netError(e));

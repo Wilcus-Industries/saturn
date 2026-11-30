@@ -46,6 +46,25 @@ describe("runWorkflow", () => {
         expect((await drain(graph)).at(-1)?.text).toBe("run finished (2 steps)");
     });
 
+    /** A stop that lands mid-send (runner.ts passes the signal to the http
+     *  node's fetch) reads as the stop, not as the send's own abort error. */
+    it("a send cut short by a stop says run stopped", async () => {
+        const stop = new AbortController();
+        const lines: ConsoleLine[] = [];
+        const send = async (): Promise<never> => {
+            stop.abort();
+            throw new Error("http request: aborted");
+        };
+        await runWorkflow(
+            {
+                nodes: [node("s", "schedule", { cron: "* * * * *" }), node("h", "integration:http-request", { url: "https://x.test" })],
+                edges: [edge(["s", "out"], ["h", "in"], "flow")],
+            },
+            null, null, null, (l) => lines.push(l), { ...effects, send }, stop.signal,
+        );
+        expect(lines.map((l) => l.text)).toEqual(["▶ run started", "running http request…", "run stopped"]);
+    });
+
     it("walks flow edges and catches a flow cycle", async () => {
         // the visited set catches the cycle before MAX_STEPS ever could
         const lines = await drain({

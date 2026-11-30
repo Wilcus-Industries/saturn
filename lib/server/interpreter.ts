@@ -795,7 +795,8 @@ export async function runWorkflow(
         try {
             text = await effects.send(integrationProviderId(node.type), config, message);
         } catch (err) {
-            throw fail(`${e.label}: ${errMsg(err)}`);
+            // a stop that cut the send short is the stop, not a send failure
+            throw fail(signal?.aborted ? "run stopped" : `${e.label}: ${errMsg(err)}`);
         } finally {
             suspended = true; // the send is the branch's suspension point
         }

@@ -73,6 +73,15 @@ describe("http (self-hosted: the desktop's scheme-only policy)", () => {
         expect(seen.accept).toBe("*/*");
     });
 
+    it("the run's stop cuts a hanging request short", async () => {
+        const url = await serve(() => {}); // never answers
+        const stop = new AbortController();
+        setTimeout(() => stop.abort(), 50);
+        const t = Date.now();
+        await expect(send({ url }, stop.signal)).rejects.toThrow("http request:");
+        expect(Date.now() - t).toBeLessThan(5_000); // not the 15s hop timeout
+    });
+
     it("reads a json response", async () => {
         const url = await serve((_req, res) => {
             res.writeHead(201, { "content-type": "application/json" });

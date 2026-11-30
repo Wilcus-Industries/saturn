@@ -52,10 +52,6 @@ function securityHeaders() {
 }
 
 const nextConfig: NextConfig = {
-    // the Discord Gateway loop imports `ws`, which is not on Next's default
-    // server-external list (pg is) — resolve it from node_modules at runtime
-    // instead of bundling it, because of its optional native peers
-    serverExternalPackages: ["ws"],
     async headers() {
         return [{ source: "/:path*", headers: securityHeaders() }];
     },
