@@ -26,6 +26,35 @@ function minuteStep(field: string): number | null {
     return num(field.slice(2), 2, 30);
 }
 
+const FIELD_RANGES: [number, number][] = [[0, 59], [0, 23], [1, 31], [1, 12], [0, 6]];
+
+// the grammar the scheduler runs and the validator checks: per field `*` or a
+// plain in-range integer, plus `*/n` on the minute field. Port of runner.rs's
+// is_valid_cron — shared here so the designer, the validator and the
+// scheduler read one definition.
+export const isValidCron = (fields: string[]): boolean =>
+    fields.length === 5 &&
+    fields.every(
+        (f, i) => f === "*" || num(f, ...FIELD_RANGES[i]) !== null || (i === 0 && minuteStep(f) !== null),
+    );
+
+// Does the cron fire at this instant? Evaluated against UTC fields — the
+// scheduler always has, whatever the server's or the user's zone. Plain AND
+// across all 5 fields: the standard dom/dow OR rule is deliberately skipped
+// because the builder never restricts both. Invalid cron never matches. Port of
+// runner.rs's cron_matches.
+export function cronMatches(cron: string, atMs: number): boolean {
+    const fields = cron.trim().split(/\s+/);
+    if (!isValidCron(fields)) return false;
+    const d = new Date(atMs);
+    const values = [d.getUTCMinutes(), d.getUTCHours(), d.getUTCDate(), d.getUTCMonth() + 1, d.getUTCDay()];
+    return fields.every((f, i) => {
+        if (f === "*") return true;
+        const step = i === 0 ? minuteStep(f) : null;
+        return step !== null ? values[i] % step === 0 : Number(f) === values[i];
+    });
+}
+
 export function describeCron(cron: string): string {
     const fields = cron.trim().split(/\s+/);
     if (fields.length !== 5) return cron;
