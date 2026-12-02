@@ -10,7 +10,9 @@ import type { RegistryEntryRow } from "@/lib/registry";
 // a skill and a memory store are the same registry entry with different wording:
 // a name, an emoji and one block of prose. Everything that differs lives here.
 const KINDS: Record<
-    "skill" | "memory",
+    // ponytail: one kind left — the memory store's form moved inline into its
+    // pod (memory/page.tsx). Flatten this record if no second kind comes back.
+    "skill",
     {
         noun: string;
         cmd: string;
@@ -24,17 +26,8 @@ const KINDS: Record<
     skill: {
         noun: "skill",
         cmd: "save_skill",
-        prose: "instructions",
+        prose: "Instructions",
         failed: "Save failed",
-    },
-    memory: {
-        noun: "memory store",
-        cmd: "save_memory_store",
-        emoji: "🧠",
-        prose: "note",
-        placeholder: "What should the agent remember here?",
-        hint: "the agent sees this note as guidance for what belongs in the store",
-        failed: "Something went wrong",
     },
 };
 
@@ -57,8 +50,8 @@ export default function EntryModal({
 
     return (
         <ModalShell
-            title={`${entry ? "edit" : "new"} ${spec.noun}`}
-            submitLabel={entry ? "save →" : "add →"}
+            title={`${entry ? "Edit" : "New"} ${spec.noun}`}
+            submitLabel={entry ? "Save →" : "Add →"}
             action={async (formData) => {
                 try {
                     await call(spec.cmd, {
@@ -83,7 +76,7 @@ export default function EntryModal({
                         onClick={open}
                         className={"font-mono text-sm text-blue-400"}
                     >
-                        edit
+                        Edit
                     </button>
                 ) : (
                     <button
@@ -93,13 +86,13 @@ export default function EntryModal({
                             font-mono text-sm text-gray-400 transition-colors duration-200
                             hover:border-foreground hover:text-foreground`}
                     >
-                        + add {spec.noun}
+                        + Add {spec.noun}
                     </button>
                 )
             }
         >
             <Field
-                label={"name"}
+                label={"Name"}
                 name={"name"}
                 required
                 autoFocus
@@ -108,7 +101,7 @@ export default function EntryModal({
             />
 
             <div className={"flex flex-col gap-1"}>
-                <span className={"font-mono text-xs text-gray-400"}>emoji</span>
+                <span className={"font-mono text-xs text-gray-400"}>Emoji</span>
                 <EmojiGrid initial={entry?.emoji || spec.emoji} />
             </div>
 

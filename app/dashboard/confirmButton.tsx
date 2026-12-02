@@ -37,8 +37,8 @@ export default function ConfirmButton({
                 type={"button"}
                 // the glyph is aria-hidden and the word is gone, so the button
                 // would otherwise have no accessible name at all
-                aria-label={"delete"}
-                title={"delete"}
+                aria-label={"Delete"}
+                title={"Delete"}
                 onClick={() => setArmed(true)}
                 className={`font-mono ${sizeClass} text-gray-400 hover:text-red-500`}
             >
@@ -55,7 +55,7 @@ export default function ConfirmButton({
             className={`border border-red-500 px-2 font-mono ${sizeClass} transition-colors
                 duration-200 hover:bg-red-600 hover:text-white`}
         >
-            confirm?
+            Confirm?
         </button>
     );
 }

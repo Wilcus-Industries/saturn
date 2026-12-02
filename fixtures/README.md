@@ -11,7 +11,7 @@ npx vitest run lib/server/interpreter.fixtures.test.ts
 ```
 
 `lib/server/interpreter.fixtures.test.ts` is the only thing that reads these
-files. It runs every case in `cases/` (49 today, and it asserts the count, so a
+files. It runs every case in `cases/` (47 today, and it asserts the count, so a
 case that goes missing fails rather than vanishing) as part of `npm test`.
 
 ## `expected/` is frozen
@@ -53,8 +53,7 @@ the network, a random source, the database or the environment. The stubs are the
 | `callMemory` (`tool`, memory route) | `mem:<storeId>/<op>(<digest>)` |
 | `callIntegration` (`send`) | `sent:<provider> cfg=<digest> msg=<digest>`; node config `stub: "big"` returns a long string with surrogate pairs, `stub: "error"` throws |
 | `callAgent` (`model`) | `agent[<per-message role:length>](<digest of the whole request>)`; a prompt starting `TOOL `/`MEM `/`MANY `/`IMG ` steers it into the tool loop, the memory route, the per-turn cap, or an image reply; model `stub-error` fails |
-| `saturn` | `saturn[<#chatId or session name>/<model>[/<reasoning>]](<digest of prompt>)`; model `stub-error` throws. Authored, not from the oracle — the node postdates it |
-| `history` / `record` | one canned prior turn per chat id (`empty` → none, `boom` → unreadable); `record` to `readonly` throws. Authored, like `saturn` |
+| `history` / `record` | one canned prior turn per chat id (`empty` → none, `boom` → unreadable); `record` to `readonly` throws. Authored, not from the oracle — chat chips postdate it |
 
 `digest` is `<utf16 length>#<FNV-1a hex>` over **UTF-16 code units** — the units
 `.length` and `.slice()` count. In TypeScript that is the platform; a port to a
@@ -79,7 +78,7 @@ types (which normally come from the user's registry and the database) are
 declared inline.
 
 `expected/<name>.json` must then be written by hand — the test reads it, so a
-case without one fails. Bump the count in `finds all 49 cases` too. Take the output from a failing run, **read it**, and
+case without one fails. Bump the count in `finds all 47 cases` too. Take the output from a failing run, **read it**, and
 agree it is right before committing it. The point was always that a human agreed
 the output is correct, not that a run produced it; deleting the oracle only
 removed the shortcut that let you skip the reading.

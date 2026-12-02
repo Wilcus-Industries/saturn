@@ -46,8 +46,8 @@ from `crypto.randomUUID()`, timestamps `bigint` epoch milliseconds (parsed to
 `number` by `db.ts`), JSON is `jsonb` — never `JSON.parse`d on the way out.
 
 **One row per message rather than a JSON blob per session**, because there are
-two writers: the chat and a `saturn-agent` node run, both appending to the same
-session. A read-modify-write of one blob loses whichever landed first. The
+two writers: the chat and an `agent` node's `session` port, both appending to the
+same session. A read-modify-write of one blob loses whichever landed first. The
 message `id` stays an increasing integer rather than a uuid because messages are
 ordered by it and a summary row's `parts.upto` is a watermark on it; `content`
 is stored alongside `parts` so the re-sent transcript reads one column.
@@ -63,21 +63,22 @@ no pool client is held across a network call.
 
 ## The list page
 
-`/dashboard/workflows` renders one card per workflow from `list_workflows`
+`/dashboard/workflows` renders one floating pod per workflow from `list_workflows`
 (`store.listWorkflowCards`) — one query, not N+1: a correlated subquery picks
 each workflow's newest run off the `workflow_run_recent` index. The graph column
-is deliberately **not** selected; it is the largest column and the cards never
-draw it.
+is deliberately **not** selected; it is the largest column and the pods never
+draw it. The stage itself is `app/dashboard/podStage.tsx` (`docs/ui.md`).
 
-`workflowModal.tsx` is one modal for both create and edit, **metadata only** —
-name, emoji, description. The schedule is authored in the graph, not here.
+`WorkflowForm` (`workflowCard.tsx`) is one inline form for both create (the "+"
+pod) and edit (an open pod), **metadata only** — name, emoji, description. The
+schedule is authored in the graph, not here.
 `activeToggle.tsx` is optimistic and calls `set_workflow_active` with an explicit
 desired state, so a double-click is idempotent. Delete is idempotent too: a
 workflow another tab already removed is not an error.
 
 `update_workflow` deliberately does **not** fire `subscriptionsChanged()` — a
-name or emoji cannot change a subscription, and it would fire on every close of
-the metadata modal.
+name or emoji cannot change a subscription, and it would fire on every save of
+the metadata form.
 
 ## Cron
 
@@ -210,7 +211,7 @@ A barrier an upstream `if` diverged past warns once the outermost fan-out settle
 
 `fixtures/cases/*.json` are graphs; `fixtures/expected/*.json` are the exact
 console transcript and the exact per-port value stream each one produces.
-`lib/server/interpreter.fixtures.test.ts` replays all 49 through `runWorkflow`
+`lib/server/interpreter.fixtures.test.ts` replays all 47 through `runWorkflow`
 with its stubs and compares byte for byte —
 `npx vitest run lib/server/interpreter.fixtures.test.ts`. It also asserts the case
 count, so a deleted or unread case fails rather than vanishing.

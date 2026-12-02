@@ -200,7 +200,7 @@ export function useAsync<T>(load: () => Promise<T>, opts?: { live?: boolean }): 
 /// plain text rather than shimmering boxes: every page here is monospace rows on
 /// a dark ground, and a skeleton that doesn't match its content reads worse than
 /// one line that admits what it's doing.
-export function Loading({ what = "loading" }: { what?: string }) {
+export function Loading({ what = "Loading" }: { what?: string }) {
     return (
         <p
             className={`font-mono text-sm text-gray-400 motion-safe:animate-pulse`}
@@ -221,7 +221,7 @@ export function ErrorNote({ error, retry }: { error: string; retry?: () => void 
                     onClick={retry}
                     className={"ml-3 underline underline-offset-4 hover:text-foreground"}
                 >
-                    retry
+                    Retry
                 </button>
             )}
         </p>

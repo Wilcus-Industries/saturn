@@ -210,7 +210,7 @@ definitions, which was the actual exposure.
 
 ### 1.5 Does the TypeScript interpreter stay? — DECIDED: deleted
 
-**Still in force 2026-11-30.** The interpreter is TypeScript again (`lib/server/interpreter.ts`), but it is a port of the Rust, not the deleted oracle — `expected/` stays frozen and its only reader is `lib/server/interpreter.fixtures.test.ts` (49 cases now).
+**Still in force 2026-11-30.** The interpreter is TypeScript again (`lib/server/interpreter.ts`), but it is a port of the Rust, not the deleted oracle — `expected/` stays frozen and its only reader is `lib/server/interpreter.fixtures.test.ts` (49 cases then; 47 since the two `saturn-agent` cases went with the node, §4.14).
 
 **Decided 2026-07-25: it goes.** `fixtures/interpreter.ts` (811 lines) and
 `fixtures/run.mjs` (176) are deleted. `fixtures/cases/` and `fixtures/expected/`
@@ -857,8 +857,10 @@ Status per item:
   same shape and were not in that pass's scope.
 - ~~**`skillModal.tsx` and `memoryModal.tsx`**~~ — **done.** Merged into
   `app/dashboard/entryModal.tsx`, parameterized by `kind` against one `KINDS`
-  record. **Still open:** `workflowModal.tsx` (106 lines) is the same shape a
-  third time.
+  record. `workflowModal.tsx`, the same shape a third time, is gone: its form
+  moved inline into the workflow pods (`workflowCard.tsx` `WorkflowForm`).
+  The `memory` kind followed it (`memory/page.tsx` `StoreForm`), so `KINDS`
+  now holds `skill` alone — **open:** flatten it.
 - **Ten copies of an unreachable error fallback** — **open, still ten.**
   `lib/ipc.tsx`'s `call()` always rethrows an `Error`, so `err instanceof Error`
   is always true and the fallback string is dead in every one. One exported
@@ -870,8 +872,8 @@ Status per item:
   the dead-weight sweep of 2026-07-25.
 - **`relativeTime` lives in `workflowCard.tsx`** — **open.** Imported by
   `memory/store/page.tsx` and `workflows/runs/page.tsx`, dragging
-  `WorkflowCard` → `WorkflowModal` → `ModalShell` → `EmojiGrid` into their module
-  graphs for an 8-line date formatter. Belongs in `lib/`.
+  `workflowCard.tsx` → `ActiveToggle`, `ConfirmButton`, `EmojiGrid`, `Field`
+  into their module graphs for an 8-line date formatter. Belongs in `lib/`.
 - `memory/store/page.tsx`'s `load` depends on `query` — **open.** Pressing search
   refetches `list_registry` and every store's item count alongside the filtered
   items.
@@ -893,7 +895,7 @@ are wanted.
 
 **Closed 2026-07-25 — it shipped**, and with more than was deferred: persistent
 sessions (the hosted chat was in-memory and died with the tab), a `saturn-agent`
-canvas node, and one undeletable Saturn memory store. The tool layer is
+canvas node (**removed 2026-12-02, §4.14**), and one undeletable Saturn memory store. The tool layer is
 `src-tauri/src/saturn.rs` — **13 tools, not 35** (12 recovered plus
 `call_mcp_tool`, which the hosted product had no equivalent of: the chat calls
 the user's own MCP servers through `runner::execute_mcp_tool`, so a one-off
@@ -1365,7 +1367,7 @@ stub `fetch` to carry OpenRouter's own URL to a local peer.
 **Decided 2026-12-01.** A user can connect the Anthropic API
 (`api.anthropic.com`, their own key, `Secret.AnthropicKey` → account
 `anthropic-key`) next to OpenRouter. Its models get their own section in both
-pickers, and agent nodes, the `saturn-agent` node and the Saturn Agent chat
+pickers, and agent nodes, the `saturn-agent` node (removed 2026-12-02, §4.14) and the Saturn Agent chat
 (title and compaction included) run on them. It is a hosted API on a fixed URL,
 like OpenRouter. It is not a local model provider, and §4.12 is unchanged: no
 loopback server and no origin an account can set.
@@ -1452,7 +1454,8 @@ concurrently, each failing to an empty group on its own.
 **Deliberately left:**
 
 - The `saturn-agent` node's default model (`lib/agent.ts` `DEFAULT_MODEL`) and
-  the composer's fallback list (`FALLBACK_MODELS`) are still OpenRouter slugs.
+  the composer's fallback list (the node is gone since 2026-12-02, §4.14;
+  `DEFAULT_MODEL` is now only the chat's initial pick) (`FALLBACK_MODELS`) are still OpenRouter slugs.
   An Anthropic-only account must give the node a model (wired or in config).
   The composer never lists `FALLBACK_MODELS` to an Anthropic-only account; when
   every connected list came back empty, the chat says "couldn't load models —
@@ -1466,3 +1469,39 @@ concurrently, each failing to an empty group on its own.
   `is_error` result ("not run: over the per-turn tool-call cap"), so the replay
   stays valid and identical on every later turn and keeps its thinking blocks;
   `native` itself is never edited.
+
+### 4.14 The `saturn-agent` node is removed (2026-12-02)
+
+**Decided 2026-12-02.** The canvas node that ran one whole Saturn Agent turn
+inside a workflow is deleted, and its `gateway` category with it. The `agent`
+node (category `saturn`) is the one model node; the Saturn Agent chat itself is
+unchanged. Earlier sections that describe the node are kept as history and
+marked.
+
+Gone with it: the catalog entry, `Effects.saturn` / `SaturnTurn` / `execSaturn`
+in the interpreter, runner's `saturn` effect, the two golden cases
+(`saturn-agent`, `saturn-agent-session`; 49 → 47), and the chat's `nested` turn
+mode — the `run_workflow` and `rename_chat` drops and the "started by a node"
+prompt line existed only for it — along with `saturn.sessionByName`, which only
+the node used. The per-user unique chat name stays: it is how the chat's
+dropdown and the title collision (`title 2` …) tell chats apart.
+
+A saved graph that still holds a `saturn-agent` node degrades like any type
+with no catalog entry: the designer draws the "(deleted)" placeholder, the
+validator warns, and a run warns `"… skipped"` and ends that chain
+(`runner.test.ts` pins it). No migration rewrites stored graphs.
+
+### 4.15 The agent node docks its model and grants (2026-12-02)
+
+**Decided 2026-12-02.** The `agent` node is a compact square; its model and
+grant chips live inside it and are edited in a floating pod, instead of hanging
+off bottom ports by edges. It is **view-only**: a docked item is still a chip or
+model node plus a value edge into the agent's port, so the saved graph, the
+validator, the interpreter and the golden fixtures are unchanged, and an old
+graph opens docked with no migration. Which nodes count as docked is derived on
+every render (`designer/dock.ts`), never stored. Chips lost their output port
+marker, and the square shows `system` / `model` ports only while an old graph
+wires them from something that is not docked — so a new graph can wire neither
+from an upstream value any more; only `prompt`. The tool-picker and
+system-prompt popovers are gone; the pod holds both. One open pod at a time,
+and the square never changes size: the pod floats over the canvas.

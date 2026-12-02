@@ -101,11 +101,11 @@ export default function CronBuilder({
                 <select
                     value={frequency}
                     onChange={(e) => setFrequency(e.target.value as Frequency)}
-                    aria-label={"frequency"}
+                    aria-label={"Frequency"}
                     className={"rounded-lg border border-foreground/15 bg-background px-3 py-2 font-mono text-sm"}
                 >
                     {FREQUENCIES.map((f) => (
-                        <option key={f} value={f}>{f}</option>
+                        <option key={f} value={f}>{f[0].toUpperCase() + f.slice(1)}</option>
                     ))}
                 </select>
 
@@ -113,12 +113,12 @@ export default function CronBuilder({
                     <select
                         value={every}
                         onChange={(e) => setEvery(Number(e.target.value))}
-                        aria-label={"interval"}
+                        aria-label={"Interval"}
                         className={"rounded-lg border border-foreground/15 bg-background px-3 py-2 font-mono text-sm"}
                     >
                         {EVERY_OPTIONS.map((n) => (
                             <option key={n} value={n}>
-                                {n === 1 ? "every minute" : `every ${n} minutes`}
+                                {n === 1 ? "Every minute" : `Every ${n} minutes`}
                             </option>
                         ))}
                     </select>
@@ -128,7 +128,7 @@ export default function CronBuilder({
                     <select
                         value={dayOfWeek}
                         onChange={(e) => setDayOfWeek(Number(e.target.value))}
-                        aria-label={"day of week"}
+                        aria-label={"Day of week"}
                         className={"rounded-lg border border-foreground/15 bg-background px-3 py-2 font-mono text-sm"}
                     >
                         {DAY_NAMES.map((name, day) => (
@@ -141,11 +141,11 @@ export default function CronBuilder({
                     <select
                         value={dayOfMonth}
                         onChange={(e) => setDayOfMonth(Number(e.target.value))}
-                        aria-label={"day of month"}
+                        aria-label={"Day of month"}
                         className={"rounded-lg border border-foreground/15 bg-background px-3 py-2 font-mono text-sm"}
                     >
                         {range(28, 1).map((day) => (
-                            <option key={day} value={day}>day {day}</option>
+                            <option key={day} value={day}>Day {day}</option>
                         ))}
                     </select>
                 )}
@@ -154,7 +154,7 @@ export default function CronBuilder({
                     <select
                         value={hour}
                         onChange={(e) => setHour(Number(e.target.value))}
-                        aria-label={"hour"}
+                        aria-label={"Hour"}
                         className={"rounded-lg border border-foreground/15 bg-background px-3 py-2 font-mono text-sm"}
                     >
                         {range(24).map((h) => (
@@ -167,7 +167,7 @@ export default function CronBuilder({
                     <select
                         value={minute}
                         onChange={(e) => setMinute(Number(e.target.value))}
-                        aria-label={"minute"}
+                        aria-label={"Minute"}
                         className={"rounded-lg border border-foreground/15 bg-background px-3 py-2 font-mono text-sm"}
                     >
                         {range(60).map((m) => (

@@ -43,21 +43,23 @@ const HERO_EXIT_MS = 340;
 // tool name's first token → what the row says while it happens. A literal map,
 // not a parser: unknown prefixes just show the name with the underscores out.
 const VERBS: Record<string, string> = {
-    list: "listing",
-    get: "reading",
-    create: "creating",
-    update: "updating",
-    delete: "deleting",
-    save: "saving",
-    run: "running",
-    validate: "validating",
-    search: "searching",
-    forget: "forgetting",
+    list: "Listing",
+    get: "Reading",
+    create: "Creating",
+    update: "Updating",
+    delete: "Deleting",
+    save: "Saving",
+    run: "Running",
+    validate: "Validating",
+    search: "Searching",
+    forget: "Forgetting",
 };
 function toolLabel(name: string): string {
     const [head, ...rest] = name.split("_");
     const verb = VERBS[head];
-    return verb ? `${verb} ${rest.join(" ")}`.trim() : name.replace(/_/g, " ");
+    if (verb) return `${verb} ${rest.join(" ")}`.trim();
+    const plain = name.replace(/_/g, " ");
+    return plain.charAt(0).toUpperCase() + plain.slice(1);
 }
 
 const STATUS_WORD = { run: "running", ok: "done", err: "failed" } as const;
@@ -144,7 +146,7 @@ function ToolRow({ part, onOpen }: { part: ToolPart; onOpen?: (id: string) => vo
                         "underline-offset-2 transition-colors hover:text-foreground"
                     }
                 >
-                    open in designer →
+                    Open in designer →
                 </button>
             )}
         </div>
@@ -340,7 +342,7 @@ export default function AgentChat({
                                                 }
                                             >
                                                 <span className={"h-px flex-1 bg-foreground/10"} />
-                                                <span>earlier history compacted</span>
+                                                <span>Earlier history compacted</span>
                                                 <span className={"h-px flex-1 bg-foreground/10"} />
                                             </summary>
                                             <p
@@ -373,7 +375,7 @@ export default function AgentChat({
                                                 m.isLast &&
                                                 streaming && (
                                                     <p className={"font-mono text-xs text-gray-400"}>
-                                                        <span className={"animate-pulse"}>thinking…</span>
+                                                        <span className={"animate-pulse"}>Thinking…</span>
                                                     </p>
                                                 )}
                                             {typeof m.metadata.custom?.error === "string" && (
@@ -397,8 +399,8 @@ export default function AgentChat({
                             }
                         >
                             <AsciiSaturn scale={2} sizeClass={"text-[min(9px,2vw)]"} />
-                            <h1 className={"font-mono " + (panel ? "text-lg" : "text-2xl md:text-3xl")}>
-                                Manage your workflows agentically
+                            <h1 className={"text-center font-mono " + (panel ? "text-lg" : "text-2xl md:text-3xl")}>
+                                Manage your workflows agentically.
                             </h1>
                         </div>
                     )}
@@ -407,7 +409,7 @@ export default function AgentChat({
                 {models?.length === 0 && (
                     <p className={"mx-auto w-full max-w-2xl pb-2 font-mono text-xs text-gray-400"}>
                         <Link href={"/dashboard/settings"} className={"hover:text-foreground"}>
-                            connect a model provider in settings →
+                            Connect a model provider in Settings →
                         </Link>
                     </p>
                 )}
@@ -416,7 +418,7 @@ export default function AgentChat({
                 {models && models.length > 0 && models.every((p) => p.models.length === 0) && (
                     <p className={"mx-auto w-full max-w-2xl pb-2 font-mono text-xs text-gray-400"}>
                         <Link href={"/dashboard/settings"} className={"hover:text-foreground"}>
-                            couldn&apos;t load models — check your provider key in settings →
+                            Couldn&apos;t load models — check your provider key in Settings →
                         </Link>
                     </p>
                 )}

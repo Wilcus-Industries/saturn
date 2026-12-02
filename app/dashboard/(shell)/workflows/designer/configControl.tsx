@@ -64,8 +64,8 @@ export default function ConfigControl({
         const off = disabled || locked;
         const title = locked
             ? field.id === "reasoning"
-                ? "model has no reasoning setting — pick a reasoning-capable model"
-                : "output modalities unknown — set a model from the model list"
+                ? "Model has no reasoning setting — pick a reasoning-capable model"
+                : "Output modalities unknown — set a model from the model list"
             : disabledTitle;
         return (
             <select

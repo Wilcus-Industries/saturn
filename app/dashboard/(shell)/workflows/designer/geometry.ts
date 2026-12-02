@@ -33,25 +33,15 @@ export const EVENT_LABEL_H = 24; // h-6 name strip below (like MODEL_LABEL_H)
 // this never feeds an anchor computation
 export const EVENT_LABEL_W = 96;
 
-// agent nodes render horizontally: a header, a row of config dropdowns
-// (output + reasoning), then the value inputs (prompt/system/model/tools/
-// skills) along the BOTTOM edge — one per column, name centered above its
-// marker. The flow input "in" sits on the LEFT edge (vertically centered on
-// the body band) and the outputs "out"/"result" stack on the RIGHT edge, each
-// leaving along its own normal. Side ports live in the body band only — never
-// over the header — mirroring the if node's IF_HEADER_H/IF_BODY_H split.
-// node.tsx's agent branch must match these exactly. Width grows with the
-// bottom-port count.
-export const AGENT_PORT_SLOT = 48; // width of one bottom-edge port column
-export const AGENT_HEADER_H = HEADER_H; // 24
-export const AGENT_CONFIG_H = 40; // output + reasoning dropdown row
-export const AGENT_LABEL_H = 16; // port-name strip above the markers
-export const AGENT_PORT_H = 20; // bottom-edge marker row
-export const AGENT_H = AGENT_HEADER_H + AGENT_CONFIG_H + AGENT_LABEL_H + AGENT_PORT_H;
-export const AGENT_BODY_H = AGENT_CONFIG_H; // 40 — the side-port band, below the header
-export const AGENT_LEFT_GUTTER = 14; // config-row left pad clearing the "in" port
-export const AGENT_RIGHT_GUTTER = 48; // config-row right pad clearing "result"
-export const AGENT_MIN_W = AGENT_LEFT_GUTTER + AGENT_RIGHT_GUTTER + 120;
+// agent nodes render as a fixed square (its model and grant chips are docked
+// inside it — dock.ts — and edited in a floating pod) with an h-6 label strip
+// below, like the chips. Anchors are fixed and graph-independent: flow "in"
+// mid-left, "out"/"result" at 1/3 and 2/3 down the right edge, and "system" /
+// "prompt" / "model" at 1/4, 1/2, 3/4 along the bottom edge. node.tsx's agent
+// branch reads its marker positions from portGeometry itself, so the two match.
+export const AGENT_S = 84;
+export const AGENT_LABEL_H = 24; // h-6 label strip below (like CHIP_LABEL_H)
+const AGENT_BOTTOM = ["system", "prompt", "model"];
 
 // mcp/skill grant chips render as a rounded square (60px mcp / 48px skill)
 // with a label strip (h-6) below, like the model circle; node.tsx's chip
@@ -117,17 +107,9 @@ export const isEventEntry = (entry: CatalogEntry): boolean =>
 export const isIfEntry = (entry: CatalogEntry): boolean =>
     entry.category === "logic" && entry.key === "if" && !entry.missing;
 
-// both agent nodes render horizontally with bottom-edge ports: the "saturn"
-// agent and the black "gateway" saturn-agent. The category split is colour only
-// (entryStyles) — the shape is shared, so anything port- or config-driven falls
-// out of the catalog entry for either one.
+// the agent node renders as a square (AGENT_S) with fixed port anchors
 export const isAgentEntry = (entry: CatalogEntry): boolean =>
-    (entry.category === "saturn" || entry.category === "gateway") && !entry.missing;
-
-// the agent's value inputs, laid left→right along the bottom edge (the flow
-// "in" goes on the left edge, outputs on the right edge — see portGeometry)
-const agentBottomPorts = (entry: CatalogEntry): PortSpec[] =>
-    entry.inputs.filter((p) => p.kind !== "flow");
+    entry.category === "saturn" && !entry.missing;
 
 // mcp server nodes (key "mcp:<uuid>:*") and skill nodes render as grant chips
 // branch; missing placeholders keep the dashed rect (like isModelEntry)
@@ -233,8 +215,7 @@ export const nodeWidth = (entry: CatalogEntry, node?: WorkflowNode): number => {
     if (isModelEntry(entry)) return MODEL_D;
     if (isEventEntry(entry)) return EVENT_W;
     if (isIfEntry(entry)) return IF_W;
-    if (isAgentEntry(entry))
-        return Math.max(AGENT_MIN_W, agentBottomPorts(entry).length * AGENT_PORT_SLOT);
+    if (isAgentEntry(entry)) return AGENT_S;
     if (isChipEntry(entry)) return chipSize(entry);
     if (isLiteralEntry(entry))
         return entry.key === "number" ? NUM_W : literalMetrics(node?.config.value ?? "").width;
@@ -269,7 +250,7 @@ export function nodeHeight(entry: CatalogEntry, node?: WorkflowNode): number {
     if (isModelEntry(entry)) return MODEL_D + MODEL_LABEL_H;
     if (isEventEntry(entry)) return EVENT_H + EVENT_LABEL_H;
     if (isIfEntry(entry)) return IF_H;
-    if (isAgentEntry(entry)) return AGENT_H;
+    if (isAgentEntry(entry)) return AGENT_S + AGENT_LABEL_H;
     if (isChipEntry(entry)) return chipSize(entry) + CHIP_LABEL_H;
     if (isLiteralEntry(entry))
         return entry.key === "number"
@@ -295,6 +276,7 @@ export function grabOffsetY(entry: CatalogEntry): number {
     if (isEventEntry(entry)) return EVENT_H / 2;
     if (isChipEntry(entry)) return chipSize(entry) / 2;
     if (isIfEntry(entry)) return IF_H / 2;
+    if (isAgentEntry(entry)) return AGENT_S / 2;
     return HEADER_H / 2;
 }
 
@@ -302,8 +284,7 @@ export function grabOffsetY(entry: CatalogEntry): number {
 // source outputs feeding it; for an output port, the target inputs it feeds;
 // null when the port connects to nothing. Peer anchors are resolved statically
 // (no graph passed on), so this never recurses — chip/model outputs only ever
-// feed the agent node or the saturn-agent rectangle, and neither's ports depend
-// on the source position. Used by
+// feed the agent node, and its ports do not depend on the source position. Used by
 // every shape whose port pivots toward what it connects to (model circle,
 // grant chip, literal/variable box, event circle).
 function portPeerCentroid(
@@ -380,26 +361,22 @@ export function portGeometry(
         return { x: cx + (r * vx) / len, y: cy + (r * vy) / len, nx: vx / len, ny: vy / len };
     }
 
-    // agent: the flow "in" leaves the left edge, the outputs stack on the
-    // right edge, and the value inputs sit one-per-column along the bottom.
+    // agent square: the flow "in" leaves the left edge mid-height, the
+    // outputs stack on the right edge, and system/prompt/model sit along the
+    // bottom. Any other input (a stray old edge into tools etc.) falls back to
+    // the prompt anchor — never NaN.
     if (isAgentEntry(entry)) {
-        const width = nodeWidth(entry);
-        // flow input on the left edge, centered on the body band
         const input = entry.inputs.find((p) => p.id === portId);
-        if (input?.kind === "flow")
-            return { x: node.x, y: node.y + AGENT_HEADER_H + AGENT_BODY_H / 2, nx: -1, ny: 0 };
-        // outputs on the right edge, evenly stacked across the body band
+        if (input?.kind === "flow") return { x: node.x, y: node.y + AGENT_S / 2, nx: -1, ny: 0 };
         const outIdx = entry.outputs.findIndex((p) => p.id === portId);
         if (outIdx !== -1) {
-            const y = AGENT_HEADER_H + (AGENT_BODY_H * (outIdx + 1)) / (entry.outputs.length + 1);
-            return { x: node.x + width, y: node.y + y, nx: 1, ny: 0 };
+            const y = (AGENT_S * (outIdx + 1)) / (entry.outputs.length + 1);
+            return { x: node.x + AGENT_S, y: node.y + y, nx: 1, ny: 0 };
         }
-        // value inputs along the bottom edge — edges leave downward
-        const bottom = agentBottomPorts(entry);
-        const col = Math.max(0, bottom.findIndex((p) => p.id === portId));
+        const col = AGENT_BOTTOM.indexOf(portId);
         return {
-            x: node.x + col * AGENT_PORT_SLOT + AGENT_PORT_SLOT / 2,
-            y: node.y + AGENT_H,
+            x: node.x + (AGENT_S * ((col === -1 ? 1 : col) + 1)) / 4,
+            y: node.y + AGENT_S,
             nx: 0,
             ny: 1,
         };

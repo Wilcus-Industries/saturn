@@ -16,7 +16,7 @@
 //
 // Every catalogued node type is implemented: the event entry points, print,
 // if, loop, await, the data nodes (string/number/literal/concat/extract), the
-// logic nodes (and/or/not), agent + model, saturn-agent, the registry chips,
+// logic nodes (and/or/not), agent + model, the registry chips,
 // and every integration provider (through the `send` effect). A type with no
 // catalog entry at all (a graph from a newer build, a deleted registry chip)
 // warns and walks on.
@@ -25,7 +25,7 @@
 // `if` compares and how a number prints. Every cap is a `.length` cap, i.e.
 // UTF-16 code units — which is what the golden fixtures count.
 
-import { ALL_TOOLS, DEFAULT_MODEL, MAX_GRANTED_SKILLS, MAX_GRANTED_TOOLS, parseToolExclusions } from "@/lib/agent";
+import { ALL_TOOLS, MAX_GRANTED_SKILLS, MAX_GRANTED_TOOLS, parseToolExclusions } from "@/lib/agent";
 import { integrationProviderId } from "@/lib/integrations";
 import type { ConsoleLine } from "@/lib/ipc";
 import { variableIdFromNodeType, variableSentinel } from "@/lib/registry";
@@ -125,38 +125,18 @@ export type ModelFn = (req: Request) => Promise<Turn>;
  *  store instead of an MCP server. Throws the tool's error message. */
 export type ToolFn = (isMemory: boolean, entryId: string, toolName: string, input: string) => Promise<string>;
 
-/** One whole Saturn Agent turn — session lookup, tool loop and transcript —
- *  behind one call, so `Request` (whose exact key list six frozen `agent-*`
- *  expected files digest) stays untouched. No signal field: the production
- *  closure captures it, exactly as `send`/`tool` capture the user. */
-export type SaturnTurn = {
-    /** a chat chip wired into the `session` port — an id, and it wins outright. */
-    chat: string | null;
-    /** the legacy `config.session` NAME, used only when `chat` is null. The
-     *  effect get-or-creates it. */
-    session: string;
-    /** resolved slug, already defaulted to DEFAULT_MODEL. */
-    model: string;
-    /** `config.reasoning`, raw. The model client allowlists it (openrouter's
-     *  `toReasoningParam`) — anything outside it (including "") leaves the
-     *  model default. */
-    reasoning: string;
-    prompt: string;
-};
-
-/** The injected effects. The golden fixtures stub all six; production wires the
+/** The injected effects. The golden fixtures stub all five; production wires the
  *  real clients in runner.ts.
  *
  *  `history` / `record` are the `agent` node's `session` port, both directions:
  *  (session id) → that chat's window oldest first, and (session id, prompt,
- *  reply) → the exchange appended to it. Two calls rather than one wrapper like
- *  `saturn`, because the agent's own loop — caps, grants, tool routing —
+ *  reply) → the exchange appended to it. Two calls rather than one wrapper,
+ *  because the agent's own loop — caps, grants, tool routing —
  *  happens BETWEEN them and is graph semantics this file must keep owning. */
 export type Effects = {
     send: SendFn;
     model: ModelFn;
     tool: ToolFn;
-    saturn: (turn: SaturnTurn) => Promise<string>;
     history: (sessionId: string) => Promise<AgentMessage[]>;
     record: (sessionId: string, prompt: string, reply: string) => Promise<void>;
 };
@@ -340,7 +320,6 @@ export async function runWorkflow(
             case "model":
                 return cfg(node, "model").trim();
             case "agent":
-            case "saturn-agent":
             case "await":
                 return stashed(node, portId, key);
         }
@@ -500,10 +479,6 @@ export async function runWorkflow(
                     break;
                 case "agent":
                     await execAgent(node, ctx);
-                    next = "out";
-                    break;
-                case "saturn-agent":
-                    await execSaturn(node, ctx);
                     next = "out";
                     break;
                 default:
@@ -731,48 +706,6 @@ export async function runWorkflow(
         }
         results.set(`${node.id}:result`, result);
         values.push([node.id, "result", result]);
-    }
-
-    /** Saturn Agent as a node: no system prompt, no grants beyond the chat it
-     *  runs in — it *is* the chat, with Saturn's own prompt, tools and memory.
-     *  Both defaults live here rather than in the effect so the golden fixtures
-     *  pin them (`saturn-agent`'s second node leaves both config fields blank).
-     *
-     *  Chat and model are both port-first, config-fallback. `config.session` and
-     *  `config.model` no longer have inputs on the node — the ports replaced
-     *  them — but they are still read, exactly like `if`'s `b_literal`: a graph
-     *  saved before the ports existed carries those keys and must keep running.
-     *  The chat id resolves statically from the chip's node type through the
-     *  same `singleGrant` the `agent` node uses. */
-    // ponytail: a graph still carrying config.session binds by NAME, so renaming
-    // that chat in its dropdown orphans the node onto a fresh session of the old
-    // name; and the console line below prints the chip's uuid rather than its
-    // title when the port is wired. Upgrade both by resolving the source chip's
-    // catalog label here.
-    async function execSaturn(node: WorkflowNode, ctx: EvalCtx): Promise<void> {
-        const lbl = label(node);
-        const session = cfg(node, "session").trim() || "workflow";
-        const chat = singleGrant(node, "session", sessionIdFromNodeType, "chat");
-        const prompt = String(evalInput(node, "prompt", ctx));
-        // a connected model node wins over the config literal, exactly as it does
-        // on the `agent` node — and evaluated AFTER the prompt for the same
-        // reason: both land in the value stream, which the golden fixtures pin
-        const model =
-            (incomingValueEdge(node.id, "model") ? String(evalInput(node, "model", ctx)) : cfg(node, "model")).trim() ||
-            DEFAULT_MODEL;
-
-        emit({ kind: "info", text: `${lbl}: calling ${model} (${chat ?? session})…` });
-        let text: string;
-        try {
-            text = await effects.saturn({ chat, session, model, reasoning: cfg(node, "reasoning"), prompt });
-        } catch (e) {
-            throw fail(`${lbl}: ${errMsg(e)}`);
-        } finally {
-            suspended = true; // the turn is the branch's suspension point
-        }
-        emit({ kind: "info", text: truncate(`${lbl} → ${text}`) });
-        results.set(`${node.id}:result`, text);
-        values.push([node.id, "result", text]);
     }
 
     async function execIntegration(node: WorkflowNode, ctx: EvalCtx): Promise<void> {

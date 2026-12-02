@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useRouter } from "next/navigation";
 import { createPortal } from "react-dom";
 import ConfirmButton from "@/app/dashboard/confirmButton";
 import { PanelLeft, Pencil, Plus } from "@/app/dashboard/icons";
@@ -28,8 +29,10 @@ const GUTTER = "flex w-10 shrink-0 items-center justify-center";
 // ease-out-quint, the same curve `agent-enter` uses in globals.css: leaves fast,
 // lands soft. Deliberately NOT an overshoot curve — a back-out on `width` would
 // dip the rail below `w-12` on the way in and clip the glyphs it exists to show.
+// box-shadow rides the same curve: it is the aside's ring, which fades out with
+// the column so the rail reads as glyphs on the window, not a boxed strip.
 const SLIDE =
-    "transition-[width] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none";
+    "transition-[width,box-shadow] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none";
 // labels cross-fade against that slide: out immediately on collapse, in a beat
 // late on expand, so the text never appears in a column too narrow to hold it
 const FADE = "transition-opacity duration-200 motion-reduce:transition-none";
@@ -159,17 +162,17 @@ export default function SessionSidebar({
                 // margin come out of the height instead of overflowing it
                 "m-2 mr-0 flex shrink-0 flex-col gap-0.5 overflow-hidden rounded-xl " +
                 "bg-background px-1 py-2 font-mono text-xs " +
-                "ring-1 ring-inset ring-foreground/15 " +
+                "ring-1 ring-inset " +
                 SLIDE +
-                (open ? " w-56" : " w-12")
+                (open ? " w-56 ring-foreground/15" : " w-12 ring-transparent")
             }
         >
             <div className={"flex shrink-0 items-center justify-between"}>
                 <button
                     type={"button"}
                     aria-expanded={open}
-                    aria-label={open ? "collapse chats" : "expand chats"}
-                    title={open ? "collapse chats" : "expand chats"}
+                    aria-label={open ? "Collapse chats" : "Expand chats"}
+                    title={open ? "Collapse chats" : "Expand chats"}
                     onClick={toggle}
                     className={HEAD}
                 >
@@ -182,8 +185,8 @@ export default function SessionSidebar({
                     is when the server has the model title it */}
                 <button
                     type={"button"}
-                    aria-label={"new chat"}
-                    title={"new chat"}
+                    aria-label={"New chat"}
+                    title={"New chat"}
                     // faded out it is still in the tab order, and on the rail
                     // it is clipped away entirely
                     tabIndex={open ? undefined : -1}
@@ -318,8 +321,8 @@ export default function SessionSidebar({
                                         >
                                             <button
                                                 type={"button"}
-                                                aria-label={"rename"}
-                                                title={"rename"}
+                                                aria-label={"Rename"}
+                                                title={"Rename"}
                                                 onClick={() => edit(s)}
                                                 className={
                                                     "cursor-pointer text-gray-400 transition-colors " +
@@ -351,7 +354,7 @@ export default function SessionSidebar({
                 </p>
             )}
 
-            <UserRow label={label} />
+            <UserRow label={label} open={open} />
         </aside>
     );
 }
@@ -373,10 +376,11 @@ const ITEM =
 //
 // Dismissal is the same document-level pointerdown the pickers use, plus
 // Escape. role="menu" contracts arrow keys, so the two items take them.
-function UserRow({ label }: { label: string }) {
+function UserRow({ label, open }: { label: string; open: boolean }) {
     // better-auth keeps one session store per page, so a second reader
     // elsewhere would cost no second request
     const user = authClient.useSession().data?.user;
+    const router = useRouter();
     const [menu, setMenu] = useState<{ left: number; bottom: number; minWidth: number } | null>(
         null,
     );
@@ -415,13 +419,18 @@ function UserRow({ label }: { label: string }) {
     return (
         // rendered before the session resolves too, as an empty row: the column
         // must not grow by a row a moment after it appears
-        <div className={"-mx-1 mt-1 -mb-2 shrink-0 border-t border-foreground/15"}>
+        <div
+            className={
+                "-mx-1 mt-1 -mb-2 shrink-0 border-t transition-colors duration-300 motion-reduce:transition-none " +
+                (open ? "border-foreground/15" : "border-transparent")
+            }
+        >
             <button
                 ref={triggerRef}
                 type={"button"}
                 aria-haspopup={"menu"}
                 aria-expanded={shown}
-                aria-label={"account"}
+                aria-label={"Account"}
                 title={user && `${user.name} · ${user.email}`}
                 onClick={toggle}
                 className={
@@ -455,7 +464,7 @@ function UserRow({ label }: { label: string }) {
                     <div
                         ref={menuRef}
                         role={"menu"}
-                        aria-label={"account"}
+                        aria-label={"Account"}
                         style={menu}
                         onKeyDown={(e) => {
                             if (e.key === "Escape") {
@@ -482,14 +491,14 @@ function UserRow({ label }: { label: string }) {
                             autoFocus
                             type={"button"}
                             role={"menuitem"}
-                            // ponytail: a placeholder — it closes the menu and
-                            // does nothing else. Wire it up when account
-                            // settings exist (the registry page at
-                            // /dashboard/settings is a different thing).
-                            onClick={() => setMenu(null)}
+                            // the User section of the settings page
+                            onClick={() => {
+                                setMenu(null);
+                                router.push("/dashboard/settings#user");
+                            }}
                             className={ITEM}
                         >
-                            settings
+                            Settings
                         </button>
                         <button
                             type={"button"}
@@ -510,7 +519,7 @@ function UserRow({ label }: { label: string }) {
                             }
                             className={`${ITEM} text-red-400 hover:bg-red-400/10 focus-visible:bg-red-400/10`}
                         >
-                            sign out
+                            Sign out
                         </button>
                     </div>,
                     document.body,
@@ -523,7 +532,7 @@ function UserRow({ label }: { label: string }) {
 // it will not load. `h-6` fits the `w-10` gutter with room to spare. The host it
 // loads from has to be in next.config.ts's img-src, or the CSP blocks it and
 // every account shows the tile.
-function Avatar({ src, name }: { src?: string | null; name: string }) {
+export function Avatar({ src, name }: { src?: string | null; name: string }) {
     const [failed, setFailed] = useState(false);
 
     if (!src || failed) {

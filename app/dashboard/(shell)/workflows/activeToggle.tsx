@@ -4,13 +4,22 @@ import { useState } from "react";
 import { call } from "@/lib/ipc";
 
 // pill switch for scheduled execution; manual/test runs work regardless.
-// z-10 keeps it clickable above the card's stretched link.
 //
 // The pill owns its state instead of rendering optimistically over the prop:
 // the list's refetch lands a beat after the write resolves, so deferring back to
 // the prop in between would snap the pill to its old position for that beat.
-// Nothing else on the card reads `active`, so there is nothing to refetch for.
-export default function ActiveToggle({ id, active }: { id: string; active: boolean }) {
+// `onChange` still tells the list once the write lands: the closed pod shows
+// "Off" from the list's row, and a pod that closes and reopens remounts this
+// pill from that same prop.
+export default function ActiveToggle({
+    id,
+    active,
+    onChange,
+}: {
+    id: string;
+    active: boolean;
+    onChange: () => void;
+}) {
     const [on, setOn] = useState(active);
 
     return (
@@ -24,9 +33,9 @@ export default function ActiveToggle({ id, active }: { id: string; active: boole
                 const next = !on;
                 setOn(next);
                 // reverting is the only report available — there is no toast here
-                void call("set_workflow_active", { id, active: next }).catch(() => setOn(!next));
+                void call("set_workflow_active", { id, active: next }).then(onChange, () => setOn(!next));
             }}
-            className={`relative z-10 inline-flex h-5 w-9 shrink-0 items-center rounded-full
+            className={`inline-flex h-5 w-9 shrink-0 items-center rounded-full
                 border px-0.5 transition-colors duration-200
                 ${
                     on

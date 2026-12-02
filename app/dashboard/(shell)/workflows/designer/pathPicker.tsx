@@ -68,10 +68,10 @@ export default function PathPicker({
                         className={`flex w-full items-center gap-1 px-1 py-0.5 text-left ${
                             reachable ? "hover:bg-foreground/5" : "text-gray-500"
                         }`}
-                        title={reachable ? undefined : "key contains '.' — not addressable"}
+                        title={reachable ? undefined : "Key contains '.' — not addressable"}
                     >
                         <span className={"text-gray-400"}>{open ? "▾" : "▸"}</span>
-                        <span className={"truncate"}>{key || "(root)"}</span>
+                        <span className={"truncate"}>{key || "(Root)"}</span>
                         <span className={"shrink-0 text-gray-400"}>{count}</span>
                     </button>
                     {open && (
@@ -103,9 +103,9 @@ export default function PathPicker({
                         ? "hover:bg-foreground/10"
                         : "cursor-not-allowed text-gray-500"
                 }`}
-                title={reachable ? undefined : "key contains '.' — not addressable"}
+                title={reachable ? undefined : "Key contains '.' — not addressable"}
             >
-                <span className={"truncate"}>{path ? key : "(whole value)"}</span>
+                <span className={"truncate"}>{path ? key : "(Whole value)"}</span>
                 <span className={"truncate text-gray-400"}>{preview(value)}</span>
             </button>
         );
@@ -120,19 +120,19 @@ export default function PathPicker({
             }
         >
             {sample.kind === "no-edge" && (
-                <p className={"p-2 text-gray-400"}>connect the value input first</p>
+                <p className={"p-2 text-gray-400"}>Connect the value input first.</p>
             )}
             {sample.kind === "no-sample" && (
                 <p className={"p-2 text-gray-400"}>
-                    run the workflow once to sample the upstream output
+                    Run the workflow once to sample the upstream output.
                 </p>
             )}
             {sample.kind === "too-large" && (
-                <p className={"p-2 text-gray-400"}>sample too large to browse</p>
+                <p className={"p-2 text-gray-400"}>Sample too large to browse</p>
             )}
             {sample.kind === "raw" && (
                 <div className={"p-2"}>
-                    <p className={"text-gray-400"}>upstream output is not JSON:</p>
+                    <p className={"text-gray-400"}>Upstream output is not JSON:</p>
                     <p className={"mt-1 break-words text-gray-500"}>
                         {sample.text.slice(0, 500)}
                     </p>

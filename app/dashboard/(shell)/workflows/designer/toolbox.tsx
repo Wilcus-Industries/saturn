@@ -28,24 +28,21 @@ const GROUPS: { id: string; label: string; Icon: IconType }[] = [
 ];
 
 // section heading per catalog category for the standard (blocks/agents) render.
-// saturn and gateway are headingless — the "agent" / "saturn agent" chips
-// already sit under the "Agents" group tab, so a third "agents" heading is pure
-// redundancy.
+// saturn is headingless — the "agent" chip already sits under the "Agents"
+// group tab, so an "agents" heading is pure redundancy.
 const CATEGORY_HEADING: Partial<Record<NodeCategory, string>> = {
-    events: "events",
-    logic: "logic",
-    data: "data",
+    events: "Events",
+    logic: "Logic",
+    data: "Data",
     saturn: "",
-    gateway: "",
-    mcp: "tools",
-    skill: "skills",
-    memory: "memory",
-    session: "chats",
+    mcp: "Tools",
+    skill: "Skills",
+    memory: "Memory",
+    session: "Chats",
 };
 const BLOCKS_CATEGORIES: NodeCategory[] = ["events", "logic", "data"];
 const AGENTS_CATEGORIES: NodeCategory[] = [
     "saturn",
-    "gateway",
     "mcp",
     "skill",
     "memory",
@@ -55,7 +52,7 @@ const AGENTS_CATEGORIES: NodeCategory[] = [
 // where a section's entries come from when it has none — chats are made by
 // talking to Saturn, everything else is a settings row
 const EMPTY_HINT: Partial<Record<NodeCategory, string>> = {
-    session: "none yet — start a chat with Saturn Agent",
+    session: "None yet — start a chat with Saturn Agent",
 };
 
 type CategorySection = { category: NodeCategory; heading: string; entries: CatalogEntry[] };
@@ -67,18 +64,18 @@ type SpawnPreset = { config: Record<string, string>; label?: string };
 type SpawnStart = (key: string, clientX: number, clientY: number, preset?: SpawnPreset) => void;
 
 // the two reasons a chip greys out, doubling as its hover title
-const ONE_EVENT = "one event per workflow — remove the existing one first";
+const ONE_EVENT = "One event per workflow — remove the existing one first";
 // github-star is the only event that cannot poll unauthenticated: page 1 of
 // /stargazers carries no ETag, so it spends ~120 requests/hour of a 60/hour
 // anonymous budget and the 403 stalls every other GitHub watch. The poller
 // skips it too (lib/server/github.ts, `pollable`).
-const STAR_NEEDS_PAT = "needs a GitHub token — add one in settings";
+const STAR_NEEDS_PAT = "Needs a GitHub token — add one in settings";
 
 // what to do about a provider missing from list_models' array — it isn't
 // connected, so it contributes no section at all (see ProviderModels)
 const PROVIDER_HINT: Record<string, string> = {
-    openrouter: "add an OpenRouter key in settings to list models",
-    anthropic: "add an Anthropic API key in settings to list models",
+    openrouter: "Add an OpenRouter key in settings to list models",
+    anthropic: "Add an Anthropic API key in settings to list models",
 };
 
 // grid cell for one model: 48px logo circle over a truncated name
@@ -187,7 +184,7 @@ function Section({
             )}
             {entries.length === 0 && (
                 <p className={"text-[10px] text-gray-400"}>
-                    {q ? "no matches" : (EMPTY_HINT[category] ?? "none yet — add in settings")}
+                    {q ? "No matches" : (EMPTY_HINT[category] ?? "None yet — add in settings")}
                 </p>
             )}
             {entries.map((entry) => (
@@ -396,8 +393,8 @@ export default function Toolbox({
             <input
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                placeholder={"search nodes…"}
-                aria-label={"search nodes"}
+                placeholder={"Search nodes…"}
+                aria-label={"Search nodes"}
                 className={
                     "border border-foreground/15 bg-background px-2 py-1.5 font-mono text-xs"
                 }
@@ -447,7 +444,7 @@ export default function Toolbox({
             {active.id === "apps" && (
                 <>
                     {appsSections.length === 0 && (
-                        <p className={"text-[10px] text-gray-400"}>{q ? "no matches" : "none yet"}</p>
+                        <p className={"text-[10px] text-gray-400"}>{q ? "No matches" : "None yet"}</p>
                     )}
                     {appsSections.map(([app, entries]) => (
                         <section key={app} className={"flex flex-col gap-1.5"}>
@@ -456,9 +453,9 @@ export default function Toolbox({
                             </h2>
                             {app === "github" && !githubLinked && (
                                 <p className={"text-[10px] text-gray-400"}>
-                                    add a GitHub token in settings — without one you get 60
+                                    Add a GitHub token in settings — without one you get 60
                                     requests/hour, shared across every watch, and stars can&apos;t
-                                    be watched at all
+                                    be watched at all.
                                 </p>
                             )}
                             {entries.map((entry) => (
@@ -490,7 +487,7 @@ export default function Toolbox({
                 <>
                     <section className={"flex flex-col gap-1.5"}>
                         <h2 className={"text-[10px] uppercase tracking-wider text-gray-400"}>
-                            models
+                            Models
                         </h2>
                         {blankMatches && (
                             <Chip
@@ -514,7 +511,7 @@ export default function Toolbox({
                             </h2>
                             {entries.length === 0 && (
                                 <p className={"text-[10px] text-gray-400"}>
-                                    {q ? "no matches" : "couldn't load models"}
+                                    {q ? "No matches" : "Couldn't load models"}
                                 </p>
                             )}
                             <div className={"grid grid-cols-3 gap-1"}>
@@ -538,7 +535,7 @@ export default function Toolbox({
             >
                 <div className={"flex items-center justify-between"}>
                     <h2 className={"text-[10px] uppercase tracking-wider text-gray-400"}>
-                        variables
+                        Variables
                     </h2>
                     {/* +add stays visible even when the query filters every row
                         out, so a variable is always addable */}
@@ -549,14 +546,14 @@ export default function Toolbox({
                             "text-[10px] text-gray-400 transition-colors duration-200 hover:text-foreground"
                         }
                     >
-                        + add
+                        + Add
                     </button>
                 </div>
                 {varQ.length === 0 && (
                     <p className={"text-[10px] text-gray-400"}>
                         {q && variables.length > 0
-                            ? `no variables match "${q}"`
-                            : "none yet — secrets and reusable values live here"}
+                            ? `No variables match "${q}"`
+                            : "None yet — secrets and reusable values live here"}
                     </p>
                 )}
                 {varQ.map((v) => {
@@ -573,8 +570,8 @@ export default function Toolbox({
                             </div>
                             <button
                                 type={"button"}
-                                title={"edit variable"}
-                                aria-label={`edit variable ${v.name}`}
+                                title={"Edit variable"}
+                                aria-label={`Edit variable ${v.name}`}
                                 onClick={() => onEditVariable(v)}
                                 className={
                                     "shrink-0 px-1 text-gray-400 transition-colors duration-200 hover:text-foreground"

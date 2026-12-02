@@ -10,9 +10,7 @@ export const MAX_GRANTED_TOOLS = 20;
 export const MAX_GRANTED_SKILLS = 10;
 
 // what a Saturn Agent turn runs on when nothing picked a model: the chat's
-// initial selection, and what a saturn-agent node with a blank model field
-// resolves to. The interpreter imports this one (lib/server/interpreter.ts), so
-// the chat and the node cannot disagree.
+// initial selection (app/dashboard/(shell)/agentComposer.tsx).
 export const DEFAULT_MODEL = "anthropic/claude-sonnet-4.5";
 
 // how a model slug names its provider. A slug that starts with this prefix is

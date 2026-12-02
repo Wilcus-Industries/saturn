@@ -29,7 +29,7 @@ export default function RunGlyph({ id }: { id: string }) {
     if (running) return <Spinner className={"shrink-0 text-gray-400"} />;
 
     return done ? (
-        <span role={"img"} aria-label={"reply ready"} className={"shrink-0 text-green-400"}>
+        <span role={"img"} aria-label={"Reply ready"} className={"shrink-0 text-green-400"}>
             ●
         </span>
     ) : (

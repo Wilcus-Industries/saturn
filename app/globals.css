@@ -102,11 +102,32 @@ body {
 .message-enter {
   animation: message-enter 400ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
+/* Floating pods (podStage.tsx) drift in a slow 3px circle; --d / --o vary per
+   pod so they don't move in step. The physics only places them — this keeps
+   them alive at rest. */
+@keyframes pod-orbit {
+  from { transform: rotate(0deg) translateX(3px) rotate(0deg); }
+  to { transform: rotate(360deg) translateX(3px) rotate(-360deg); }
+}
+.pod-orbit {
+  animation: pod-orbit var(--d, 24s) linear var(--o, 0s) infinite;
+}
+/* the designer's agent pod (agentPod.tsx) unfolds from under its square. The
+   individual `scale` property, not `transform`, so nothing positional fights it */
+@keyframes pod-open {
+  from { opacity: 0; scale: 0.96; }
+}
+.pod-open {
+  transform-origin: top center;
+  animation: pod-open 200ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
 @media (prefers-reduced-motion: reduce) {
   .agent-enter,
   .agent-enter-late,
   .agent-exit,
-  .message-enter { animation: none; }
+  .message-enter,
+  .pod-orbit,
+  .pod-open { animation: none; }
 }
 
 /* Nav pending indicator: icon and spinner swap only after 150ms, so

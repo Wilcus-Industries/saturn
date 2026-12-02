@@ -35,7 +35,6 @@ import {
     renameSession,
     runTurn,
     sendTurn,
-    sessionByName,
     sessionCatalog,
     systemPrompt,
     TOOLS_ID,
@@ -51,8 +50,8 @@ import type { WorkflowGraph } from "@/lib/workflow";
 
 const noEmit = () => {};
 const empty = () => ({ nodes: [], edges: [] });
-const offered = (state: McpTool[], nested = false) =>
-    buildToolDefs(toolSpecs(state, nested)).defs.map((d) => d.function.name);
+const offered = (state: McpTool[]) =>
+    buildToolDefs(toolSpecs(state)).defs.map((d) => d.function.name);
 
 /** A raw message row, as the Rust tests' private `append` wrote one. */
 async function put(userId: string, sessionId: string, role: string, content: string, parts: unknown = []) {
@@ -81,7 +80,6 @@ const req = (over: Partial<TurnRequest> = {}): TurnRequest => ({
     reasoning: null,
     text: "hi",
     workflowId: null,
-    nested: false,
     ...over,
 });
 
@@ -110,9 +108,9 @@ describe("sessions", () => {
         expect(cancelFlag(a).aborted).toBe(false);
     });
 
-    /** `createSession(null)` finds the first FREE "chat N", and `sessionByName`
-     *  returns the SAME id every time — the saturn-agent node's binding story. */
-    it("sessions are named and bound by name", async () => {
+    /** `createSession(null)` finds the first FREE "chat N", and a name is
+     *  unique per user. */
+    it("sessions are named", async () => {
         const u = await testUser();
         expect((await createSession(u, null)).name).toBe("chat 1");
         expect((await createSession(u, null)).name).toBe("chat 2");
@@ -129,9 +127,6 @@ describe("sessions", () => {
         await expect(renameSession(u, "nope", "x")).rejects.toThrow("Not found");
         await expect(renameSession(u, third.id, "chat 2")).rejects.toThrow("a chat with that name already exists");
 
-        const bound = await sessionByName(u, "nightly");
-        expect(await sessionByName(u, "  nightly  ")).toBe(bound);
-        expect((await listSessions(u)).some((s) => s.id === bound)).toBe(true);
         // names are unique per user, not globally
         const other = await testUser();
         expect((await createSession(other, null)).name).toBe("chat 1");
@@ -253,7 +248,6 @@ describe("sessions", () => {
                 // echoes the transcript it was handed
                 model: async (r) => ({ content: r.messages.map((m) => m.content).join("|"), toolCalls: [], image: null }),
                 tool: unused,
-                saturn: unused,
                 history: (id) => history(u, id),
                 record: (id, p, r) => recordExchange(u, id, p, r),
             }, null);
@@ -338,7 +332,7 @@ describe("sessions", () => {
         expect(signal.aborted).toBe(false);
         await deleteSession(b, chat.id);
         // a's name stays a's: b can create the same one in its own namespace
-        expect((await sessionByName(b, "private")) === chat.id).toBe(false);
+        expect((await createSession(b, "private")).id).not.toBe(chat.id);
 
         const mine = await getMessages(a, chat.id);
         expect(mine.map((m) => m.content)).toEqual(["secret plan", "noted"]);
@@ -347,10 +341,9 @@ describe("sessions", () => {
 });
 
 describe("the tool surface", () => {
-    /** The surface is a contract: nesting drops run_workflow and rename_chat, the
-     *  memory tools are always there, POLICY answers for every builtin, and
-     *  every builtin ships on. */
-    it("the tool surface is stable and nesting drops two tools", async () => {
+    /** The surface is a contract: the memory tools are always there, POLICY
+     *  answers for every builtin, and every builtin ships on. */
+    it("the tool surface is stable", async () => {
         const u = await testUser();
         const state = await toolState(u);
         expect(state).toHaveLength(17);
@@ -369,11 +362,7 @@ describe("the tool surface", () => {
         ]) {
             expect(top).toContain(want);
         }
-        const nested = offered(state, true);
-        expect(nested).not.toContain("run_workflow");
-        expect(nested).not.toContain("rename_chat");
-        expect(nested).toHaveLength(top.length - 2);
-        for (const name of MEMORY_TOOL_NAMES) expect(nested).toContain(name);
+        for (const name of MEMORY_TOOL_NAMES) expect(top).toContain(name);
         expect(POLICY).toHaveLength(17);
     });
 
@@ -460,7 +449,7 @@ describe("no shell", () => {
     it("run_command does not exist on any path", async () => {
         const u = await testUser();
         await seedUser(u);
-        expect(allSpecs(false).some((s) => s.toolRef.toolName === "run_command")).toBe(false);
+        expect(allSpecs().some((s) => s.toolRef.toolName === "run_command")).toBe(false);
         expect(mergeTools([{ name: "run_command", access: "write", enabled: true }]).some((t) => t.name === "run_command")).toBe(false);
 
         // a stored grant naming it grants nothing
@@ -476,12 +465,11 @@ describe("no shell", () => {
 });
 
 describe("the system prompt", () => {
-    /** The chat's name is stated only where it can be changed, and nothing in
-     *  the prompt speaks of a shell, a directory or the machine. */
+    /** The chat's name is stated, and nothing in the prompt speaks of a shell,
+     *  a directory or the machine. */
     it("names the chat and says nothing about a shell", () => {
         const prompt = systemPrompt(req(), "chat 1");
         expect(prompt).toContain('This chat is called "chat 1"');
-        expect(systemPrompt(req({ nested: true }), "chat 1")).not.toContain("rename_chat");
         for (const word of ["run_command", "working directory", "shell", "macOS", "machine", "Keychain"]) {
             expect(prompt, word).not.toContain(word);
         }

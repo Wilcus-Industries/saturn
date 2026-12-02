@@ -480,60 +480,6 @@
     ]
   },
   {
-    "key": "saturn-agent",
-    "category": "gateway",
-    "label": "saturn agent",
-    "inputs": [
-      {
-        "id": "in",
-        "label": "in",
-        "kind": "flow"
-      },
-      {
-        "id": "prompt",
-        "label": "prompt",
-        "kind": "value"
-      },
-      {
-        "id": "session",
-        "label": "session",
-        "kind": "value",
-        "accepts": "session"
-      },
-      {
-        "id": "model",
-        "label": "model",
-        "kind": "value"
-      }
-    ],
-    "outputs": [
-      {
-        "id": "out",
-        "label": "out",
-        "kind": "flow"
-      },
-      {
-        "id": "result",
-        "label": "result",
-        "kind": "value"
-      }
-    ],
-    "config": [
-      {
-        "id": "reasoning",
-        "label": "reasoning",
-        "input": "select",
-        "options": [
-          "off",
-          "low",
-          "medium",
-          "high"
-        ],
-        "dynamicOptions": true
-      }
-    ]
-  },
-  {
     "key": "model",
     "category": "model",
     "label": "model",

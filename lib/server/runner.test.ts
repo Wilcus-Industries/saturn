@@ -17,7 +17,6 @@ import {
     type ScheduledWorkflow,
     scheduledWorkflows,
 } from "@/lib/server/runner";
-import { listSessions } from "@/lib/server/saturn";
 import { has, Secret, set } from "@/lib/server/secrets";
 import { createWorkflow, latestRun } from "@/lib/server/store";
 import { testUser } from "@/lib/server/testing";
@@ -293,32 +292,15 @@ describe("executeRun", () => {
         expect(log.some((l) => l.includes("127.0.0.1"))).toBe(false);
     });
 
-    /** The saturn-agent node: claimed, opened with a "u" frame, closed with
-     *  `saturn-done` on the failure path too — all to the run's owner. Needs
-     *  saturn.ts's full port (sessionByName, claimTurn, runTurn). */
-    it("streams a saturn-agent turn into its chat, failure path included", async () => {
+    /** A graph saved while the removed `saturn-agent` node existed still runs:
+     *  the node degrades like any type with no catalog entry, and the chain ends. */
+    it("skips a leftover saturn-agent node like any unknown type", async () => {
         const u = await testUser();
-        const events: [string, J][] = [];
-        const off = subscribe(u, (name, payload) => events.push([name, payload as J]));
         const log = await runLog(u, {
-            nodes: [
-                node("s", "schedule"),
-                node("t", "string", { value: "hello" }),
-                node("a", "saturn-agent", { session: "runner-test", model: "anthropic/claude-3.5-haiku" }),
-            ],
-            edges: [flow("e1", "s", "out", "a", "in"), value("e2", "t", "out", "a", "prompt")],
+            nodes: [node("s", "schedule"), node("a", "saturn-agent", { session: "old" })],
+            edges: [flow("e1", "s", "out", "a", "in")],
         });
-        off();
-        expect(log.some((l) => l.endsWith(": no connected provider for this model: connect one in settings")), log.join("\n")).toBe(true);
-        const session = (await listSessions(u)).find((s) => s.name === "runner-test");
-        expect(session).toBeDefined();
-        const frames = events.filter(([n]) => n === "saturn-delta" || n === "saturn-done");
-        expect(frames[0]).toEqual(["saturn-delta", { sessionId: session!.id, t: "u", d: "hello" }]);
-        expect(frames.at(-2)).toEqual([
-            "saturn-delta",
-            { sessionId: session!.id, t: "e", d: "no connected provider for this model: connect one in settings" },
-        ]);
-        expect(frames.at(-1)).toEqual(["saturn-done", { sessionId: session!.id }]);
+        expect(log.some((l) => l.endsWith("skipped")), log.join("\n")).toBe(true);
     });
 });
 

@@ -66,21 +66,21 @@ function WorkflowRuns() {
                         <span aria-hidden>&nbsp;</span>
                     )}
                 </h1>
-                <span className={"font-mono text-sm text-gray-400"}>runs</span>
+                <span className={"font-mono text-sm text-gray-400"}>Runs</span>
                 <Link
                     href={`/dashboard/workflows/designer?id=${id}`}
                     className={`font-mono text-sm text-gray-400 underline underline-offset-4
                         transition-colors duration-200 hover:text-foreground`}
                 >
-                    open designer →
+                    Open designer →
                 </Link>
             </div>
 
-            {loading && <Loading what={"loading runs"} />}
+            {loading && <Loading what={"Loading runs"} />}
             {error && <ErrorNote error={error} retry={reload} />}
             {runs?.length === 0 && (
                 <p className={"font-mono text-sm text-gray-400"}>
-                    no runs yet — scheduled runs and their logs will show up here
+                    No runs yet — scheduled runs and their logs will show up here.
                 </p>
             )}
 
@@ -114,7 +114,7 @@ function WorkflowRuns() {
                             </span>
                             {run.finished_at && (
                                 <span className={"text-gray-400"}>
-                                    took {duration(run.started_at, run.finished_at)}
+                                    Took {duration(run.started_at, run.finished_at)}
                                 </span>
                             )}
                         </div>
@@ -134,7 +134,7 @@ function WorkflowRuns() {
                                 className={`cursor-pointer font-mono text-xs text-gray-400
                                     transition-colors duration-200 hover:text-foreground`}
                             >
-                                log ({run.log.length} {run.log.length === 1 ? "line" : "lines"})
+                                Log ({run.log.length} {run.log.length === 1 ? "line" : "lines"})
                             </summary>
                             <div
                                 className={
@@ -142,7 +142,7 @@ function WorkflowRuns() {
                                 }
                             >
                                 {run.log.length === 0 && (
-                                    <div className={"text-gray-400"}>(no output)</div>
+                                    <div className={"text-gray-400"}>(No output)</div>
                                 )}
                                 {run.log.map((line, i) => (
                                     <div
@@ -165,7 +165,7 @@ function WorkflowRuns() {
 // the route is prerendered, so useSearchParams needs a Suspense boundary above it
 export default function WorkflowRunsPage() {
     return (
-        <Suspense fallback={<Loading what={"loading runs"} />}>
+        <Suspense fallback={<Loading what={"Loading runs"} />}>
             <WorkflowRuns />
         </Suspense>
     );

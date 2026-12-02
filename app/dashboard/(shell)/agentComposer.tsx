@@ -356,7 +356,7 @@ export default function AgentComposer({
                                 <input
                                     autoFocus
                                     value={q}
-                                    placeholder={"search models…"}
+                                    placeholder={"Search models…"}
                                     aria-label={"Search models"}
                                     className={
                                         "border-b border-foreground/10 bg-transparent px-3 py-2.5 font-mono " +
@@ -412,7 +412,7 @@ export default function AgentComposer({
                                     ))}
                                     {listed.groups.length === 0 && (
                                         <p className={"p-2 font-mono text-xs text-gray-400"}>
-                                            {q.trim() ? <>no models match &quot;{q}&quot;</> : "couldn't load models"}
+                                            {q.trim() ? <>No models match &quot;{q}&quot;</> : "Couldn't load models"}
                                         </p>
                                     )}
                                     {listed.more > 0 && (
@@ -442,7 +442,7 @@ export default function AgentComposer({
                                     (effortOpen ? "text-foreground" : "")
                                 }
                             >
-                                <span>{reasoning}</span>
+                                <span className={"capitalize"}>{reasoning}</span>
                                 <ChevronDown
                                     aria-hidden
                                     className={`h-2.5 w-2.5 transition-transform ${effortOpen ? "rotate-180" : ""}`}
@@ -464,15 +464,15 @@ export default function AgentComposer({
                                         }}
                                     >
                                         <p className={"font-mono text-xs"}>
-                                            <span className={"text-gray-400"}>effort</span> {reasoning}
+                                            <span className={"text-gray-400"}>Effort</span> {reasoning}
                                         </p>
                                         <div
                                             className={
                                                 "mt-3 flex justify-between font-mono text-[10px] text-gray-400"
                                             }
                                         >
-                                            <span>faster</span>
-                                            <span>smarter</span>
+                                            <span>Faster</span>
+                                            <span>Smarter</span>
                                         </div>
                                         {/* stop buttons carry click + keyboard; the container adds
                                             pointer-drag scrubbing (capture rides the down target) */}
@@ -501,7 +501,7 @@ export default function AgentComposer({
                                                         key={r}
                                                         type={"button"}
                                                         title={r}
-                                                        aria-label={`effort: ${r}`}
+                                                        aria-label={`Effort: ${r}`}
                                                         aria-pressed={active}
                                                         onClick={() => chooseEffort(r)}
                                                         className={

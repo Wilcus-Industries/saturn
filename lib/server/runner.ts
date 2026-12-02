@@ -5,7 +5,7 @@
 //
 // This is also where the interpreter's effects are wired to the real clients —
 // `integrations.execute`, `models.chatComplete`, `mcp.callTool` /
-// `memory.executeMemoryTool`, and the saturn-agent turn. The seam stays a
+// `memory.executeMemoryTool`, and the chat store. The seam stays a
 // parameter rather than a hard-coded call so the golden fixtures keep driving
 // the same walk with deterministic stubs.
 //
@@ -44,15 +44,7 @@ import {
     mcpSecrets,
     variableLookup,
 } from "@/lib/server/registry";
-import {
-    claimTurn,
-    history,
-    recordExchange,
-    runTurn,
-    sessionByName,
-    sessionCatalog,
-    type TurnRequest,
-} from "@/lib/server/saturn";
+import { history, recordExchange, sessionCatalog } from "@/lib/server/saturn";
 import { get, Secret } from "@/lib/server/secrets";
 import { claimWorkflow, finishRun, insertRun, type RunTrigger, type Workflow } from "@/lib/server/store";
 import { errMsg } from "@/lib/server/util";
@@ -344,7 +336,7 @@ export async function executeRun(
     // chat chips come from `saturn_session`, not the registry — a fourth source
     // of catalog entries, merged everywhere `byKey` is built. Only THIS user's
     // sessions resolve, which is what makes the chat ids the interpreter hands
-    // `saturn` / `history` / `record` below ids this user owns (the
+    // `history` / `record` below ids this user owns (the
     // interpreter's `singleGrant` refuses a chip with no live catalog entry).
     for (const [k, v] of await sessionCatalog(userId)) catalog.set(k, v);
     // Plaintext variable resolution happens ONLY here, at the point of
@@ -355,57 +347,6 @@ export async function executeRun(
         send: (provider, config, message) => execute(provider, config, message, lookup, signal),
         model: (req) => executeAgentTurn(userId, rows, req),
         tool: (isMemory, entryId, toolName, input) => executeTool(userId, isMemory, entryId, toolName, input),
-        // The `saturn-agent` node: one whole Saturn Agent turn. The interpreter
-        // has already picked the binding — an id from a chat chip wired into the
-        // node's `session` port, else the config NAME, get-or-created here so a
-        // node placed without a chip still costs no UI. `nested: true` drops
-        // `run_workflow` from the tool surface — that is the recursion guard: a
-        // workflow run cannot start another workflow run.
-        //
-        // The turn streams to the chat exactly as a typed one does — same
-        // `saturn-delta`/`saturn-done` vocabulary `saturn_send` emits — because
-        // it writes into a session the user may have open right now. The "u"
-        // frame opens it: nothing in the browser called this turn, so the
-        // optimistic user+assistant echo that `send()` does never happened, and
-        // without it every later frame has no assistant row to land in.
-        //
-        // Which is also why the claim comes FIRST, before any frame: the user may
-        // already be mid-turn in that very chat, and a second stream into it
-        // would interleave two replies in one row — then close both out with one
-        // `saturn-done`.
-        //
-        // ponytail: the deltas still don't reach the run console — the console
-        // gets the final text (interpreter execSaturn). Stream there too if a
-        // long turn looks frozen in the designer.
-        saturn: async (turn) => {
-            const sessionId = turn.chat ?? (await sessionByName(userId, turn.session));
-            const release = claimTurn(sessionId);
-            const frame = (t: string, d: string) => emit(userId, "saturn-delta", { sessionId, t, d });
-            try {
-                frame("u", turn.prompt);
-                const req: TurnRequest = {
-                    sessionId,
-                    model: turn.model,
-                    // the model client allowlists it — a blank or unknown mode
-                    // leaves the model default, same as the agent node
-                    reasoning: turn.reasoning,
-                    text: turn.prompt,
-                    workflowId: wf.id,
-                    nested: true,
-                };
-                return await runTurn(userId, req, frame, signal);
-            } catch (e) {
-                // the red line on a failed turn
-                frame("e", errMsg(e));
-                throw e;
-            } finally {
-                // the close-out: `streaming` in agentChatStore.ts clears on
-                // `saturn-done` and on nothing else, so it must fire on every
-                // path or the chat spins forever
-                emit(userId, "saturn-done", { sessionId });
-                release();
-            }
-        },
         // the `agent` node's session port: a chat chip's prior turns in, this
         // run's exchange back out. Same store the chat reads, so a persisted
         // agent conversation is readable — and answerable — in the app.

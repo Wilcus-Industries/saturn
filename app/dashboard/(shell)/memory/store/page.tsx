@@ -41,13 +41,13 @@ function MemoryStore() {
                 className={`font-mono text-sm text-gray-400 underline underline-offset-4
                     transition-colors duration-200 hover:text-foreground`}
             >
-                ← memory
+                ← Memory
             </Link>
 
-            {loading && <Loading what={"loading store"} />}
+            {loading && <Loading what={"Loading store"} />}
             {error && <ErrorNote error={error} retry={reload} />}
             {data && !store && (
-                <p className={"font-mono text-sm text-gray-400"}>no such memory store</p>
+                <p className={"font-mono text-sm text-gray-400"}>No such memory store</p>
             )}
 
             {store && items && (
@@ -77,7 +77,7 @@ function MemoryStore() {
                                 name={"q"}
                                 value={draft}
                                 onChange={(e) => setDraft(e.target.value)}
-                                placeholder={"search memories"}
+                                placeholder={"Search memories"}
                                 className={`min-w-0 flex-1 rounded-lg border border-foreground/15 bg-background px-3 py-2
                                     font-mono text-sm`}
                             />
@@ -86,7 +86,7 @@ function MemoryStore() {
                                 className={`rounded-full border border-foreground px-4 py-2 font-mono text-sm
                                     transition-colors duration-200 hover:bg-foreground hover:text-background`}
                             >
-                                search →
+                                Search →
                             </button>
                             {query && (
                                 <button
@@ -97,7 +97,7 @@ function MemoryStore() {
                                     }}
                                     className={"font-mono text-sm text-blue-400"}
                                 >
-                                    clear
+                                    Clear
                                 </button>
                             )}
                         </form>
@@ -108,8 +108,8 @@ function MemoryStore() {
                     {items.length === 0 && (
                         <p className={"font-mono text-sm text-gray-400"}>
                             {query
-                                ? "no memories match your search"
-                                : "nothing remembered yet — the agent fills this in as it runs"}
+                                ? "No memories match your search."
+                                : "Nothing remembered yet — the agent fills this in as it runs."}
                         </p>
                     )}
 
@@ -140,7 +140,7 @@ function MemoryStore() {
 // useSearchParams needs a Suspense boundary, or `next build` refuses to prerender the page
 export default function MemoryStorePage() {
     return (
-        <Suspense fallback={<Loading what={"loading store"} />}>
+        <Suspense fallback={<Loading what={"Loading store"} />}>
             <MemoryStore />
         </Suspense>
     );

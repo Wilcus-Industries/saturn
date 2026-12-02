@@ -82,11 +82,6 @@ not a guard: refusing by name would also refuse the rename the user asked for.
 Switching the tool off in settings therefore stops only on-request renames; new
 chats are still titled.
 
-It is also the second tool `nested` drops, alongside `run_workflow` — a
-`saturn-agent` node without a chat chip binds its session **by name**
-(`saturn.sessionByName`), so a nested turn that renamed itself would orphan the
-node onto a fresh empty chat on every run after that one.
-
 The row holds tools and nothing else.
 
 ## Secrets never enter the registry row

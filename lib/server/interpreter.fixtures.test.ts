@@ -15,7 +15,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import type { Request, Turn } from "@/lib/server/agent";
-import { type ConsoleLine, type Effects, runWorkflow, type SaturnTurn } from "@/lib/server/interpreter";
+import { type ConsoleLine, type Effects, runWorkflow } from "@/lib/server/interpreter";
 import type { AgentMessage, ToolCall } from "@/lib/server/openrouter";
 import type { CatalogEntry, WorkflowGraph } from "@/lib/workflow";
 
@@ -54,18 +54,6 @@ async function tool(memory: boolean, entryId: string, name: string, input: strin
     if (name === "boom") throw new Error(`stub mcp refused ${entryId}`);
     if (name === "big") return "x".repeat(30_000);
     return `mcp:${entryId}/${name}(${digest(input)})`;
-}
-
-/** The `saturn-agent` node's whole turn. Authored, not ported — the node
- *  postdates the oracle — so it reports exactly what the interpreter decides:
- *  the chat it resolved ("#<id>" for a chip, the bare name otherwise), the model
- *  AFTER its default, the reasoning only when set, and the resolved prompt.
- *  Model "stub-error" fails, like the agent stub's. */
-async function saturn(turn: SaturnTurn): Promise<string> {
-    if (turn.model === "stub-error") throw new Error("stub saturn failure");
-    const who = turn.chat !== null ? `#${turn.chat}` : turn.session;
-    const reasoning = turn.reasoning ? `/${turn.reasoning}` : "";
-    return `saturn[${who}/${turn.model}${reasoning}](${digest(turn.prompt)})`;
 }
 
 /** The `agent` node's session port. Authored — chat chips postdate the oracle.
@@ -110,7 +98,7 @@ async function model(req: Request): Promise<Turn> {
     return { content: `agent[${shape}](${digest(canon(asSent))})`, toolCalls: [], image: null };
 }
 
-const effects: Effects = { send, model, tool, saturn, history, record };
+const effects: Effects = { send, model, tool, history, record };
 
 // --- comparison -------------------------------------------------------------
 
@@ -130,7 +118,7 @@ const names = readdirSync(join(DIR, "cases"))
     .sort();
 
 describe("golden fixtures", () => {
-    it("finds all 49 cases", () => expect(names.length).toBe(49));
+    it("finds all 47 cases", () => expect(names.length).toBe(47));
 
     it.each(names)("%s", async (name) => {
         const spec = JSON.parse(readFileSync(join(DIR, "cases", `${name}.json`), "utf8")) as Case;

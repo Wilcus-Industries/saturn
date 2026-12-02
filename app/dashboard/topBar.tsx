@@ -48,7 +48,7 @@ export default function TopBar() {
                 aria-label was already carrying the accessible name */}
             <Link
                 href={"/dashboard/agent"}
-                aria-label={"Saturn agent"}
+                aria-label={"Saturn Agent"}
                 className={"flex shrink-0 items-center"}
             >
                 <AsciiSaturn scale={4} />

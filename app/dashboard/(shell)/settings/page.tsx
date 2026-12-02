@@ -5,6 +5,8 @@ import ConfirmButton from "@/app/dashboard/confirmButton";
 import EntryModal from "@/app/dashboard/entryModal";
 import { Download } from "@/app/dashboard/icons";
 import McpLogo from "@/app/dashboard/mcpLogo";
+import { Avatar } from "@/app/dashboard/(shell)/agent/sessionSidebar";
+import { authClient } from "@/lib/auth-client";
 import { call, ErrorNote, Loading, useAsync } from "@/lib/ipc";
 import { faviconDomain, type RegistryEntryRow } from "@/lib/registry";
 import BuiltinToolsCard from "./builtinToolsCard";
@@ -31,7 +33,7 @@ function ImportSkillButton({ onSaved }: { onSaved: () => void }) {
                     has-[:focus-visible]:border-foreground has-[:focus-visible]:text-foreground`}
             >
                 <Download className={"h-3.5 w-3.5"} />
-                import skill
+                Import skill
                 <input
                     type={"file"}
                     accept={".md,.markdown,.txt"}
@@ -56,6 +58,47 @@ function ImportSkillButton({ onSaved }: { onSaved: () => void }) {
             </label>
             {error && <p className={"font-mono text-xs text-red-400"}>{error}</p>}
         </>
+    );
+}
+
+// Who is signed in, and the way out. Reads better-auth's page-wide session
+// store — the same one the sidebar's account row reads, so no second request.
+// `id="user"` is what the sidebar's Settings item links to.
+function UserSection() {
+    const user = authClient.useSession().data?.user;
+
+    return (
+        <section
+            id={"user"}
+            className={"flex w-full scroll-mt-6 flex-col gap-4 rounded-xl border border-foreground/15 p-4"}
+        >
+            <h2 className={"font-mono text-xl"}>User</h2>
+
+            <div className={"flex items-center gap-3"}>
+                <Avatar key={user?.image} src={user?.image} name={user?.name ?? ""} />
+                <div className={"flex min-w-0 flex-col"}>
+                    <span className={"truncate font-mono text-sm"}>{user?.name}</span>
+                    <span className={"truncate font-mono text-xs text-gray-400"}>{user?.email}</span>
+                </div>
+                <button
+                    type={"button"}
+                    // a full page load, for the reason the sidebar's own
+                    // sign-out gives: no module state may reach the next account
+                    onClick={() =>
+                        authClient
+                            .signOut()
+                            // eslint-disable-next-line @next/next/no-location-assign-relative-destination
+                            .finally(() => window.location.assign("/login"))
+                    }
+                    className={
+                        "ml-auto shrink-0 cursor-pointer rounded-lg border border-red-400/40 px-3 py-1.5 " +
+                        "font-mono text-sm text-red-400 transition-colors hover:bg-red-400/10"
+                    }
+                >
+                    Sign out
+                </button>
+            </div>
+        </section>
     );
 }
 
@@ -111,6 +154,8 @@ export default function Settings() {
         <div className={"flex flex-col gap-6"}>
             <h1 className={"font-mono text-3xl"}>Settings</h1>
 
+            <UserSection />
+
             {deleteError && <ErrorNote error={deleteError} />}
 
             {/* the MCP OAuth callback's verdict — the browser left this page to
@@ -118,7 +163,7 @@ export default function Settings() {
             {connect?.error && <ErrorNote error={connect.error} />}
             {connect?.entryId && data && (
                 <p className={"font-mono text-sm text-green-500"} role={"status"}>
-                    {registry.find((e) => e.id === connect.entryId)?.name ?? "server"} connected —
+                    {registry.find((e) => e.id === connect.entryId)?.name ?? "Server"} connected —
                     tools discovered
                 </p>
             )}
@@ -126,7 +171,7 @@ export default function Settings() {
             {/* one gate for the whole page: the registry, the provider statuses
                 and the PAT are one round of requests that land together, so
                 three independent placeholders would just be three pulsing lines */}
-            {loading && <Loading what={"loading settings"} />}
+            {loading && <Loading what={"Loading settings"} />}
             {error && <ErrorNote error={error} retry={reload} />}
 
             {data && (
@@ -139,7 +184,7 @@ export default function Settings() {
                         <h2 className={"font-mono text-xl"}>Models</h2>
 
                         <p className={"font-mono text-sm text-gray-400"}>
-                            connect a provider to run models — click a tile for its setup
+                            Connect a provider to run models — click a tile for its setup.
                         </p>
 
                         {/* wrap, don't grid: a grid stretches two tiles across
@@ -165,9 +210,9 @@ export default function Settings() {
                         <h2 className={"font-mono text-xl"}>Tools</h2>
 
                         <p className={"font-mono text-sm text-gray-400"}>
-                            what agents can act with — Saturn&apos;s own tools, plus any mcp server
-                            you add. server sign-in happens in your browser, only servers
-                            needing a pre-registered OAuth client want a manual auth token
+                            What agents can act with — Saturn&apos;s own tools, plus any MCP server
+                            you add. Server sign-in happens in your browser; only servers
+                            needing a pre-registered OAuth client want a manual auth token.
                         </p>
 
                         {saturn && <BuiltinToolsCard entry={saturn} onSaved={reload} />}
@@ -205,8 +250,8 @@ export default function Settings() {
                                             border-foreground/15 px-3 py-2 font-mono text-xs
                                             text-gray-400`}
                                     >
-                                        {entry.has_token && <span>●●● token set</span>}
-                                        {entry.connected && <span>signed in</span>}
+                                        {entry.has_token && <span>●●● Token set</span>}
+                                        {entry.connected && <span>Signed in</span>}
                                         <span>
                                             {enabledTools}/{entry.tools.length} tools
                                         </span>
@@ -214,8 +259,8 @@ export default function Settings() {
                                             id={entry.id}
                                             label={
                                                 entry.has_token || entry.connected
-                                                    ? "discover tools →"
-                                                    : "connect →"
+                                                    ? "Discover tools →"
+                                                    : "Connect →"
                                             }
                                             onDiscovered={reload}
                                         />
@@ -226,7 +271,7 @@ export default function Settings() {
 
                         {mcpServers.length === 0 && (
                             <p className={"font-mono text-sm text-gray-400"}>
-                                no mcp servers yet — add one for tools beyond the builtins
+                                No MCP servers yet — add one for tools beyond the built-ins.
                             </p>
                         )}
 
@@ -239,7 +284,7 @@ export default function Settings() {
                         <h2 className={"font-mono text-xl"}>Skills</h2>
 
                         {skills.length === 0 && (
-                            <p className={"font-mono text-sm text-gray-400"}>no skills yet</p>
+                            <p className={"font-mono text-sm text-gray-400"}>No skills yet</p>
                         )}
 
                         {skills.map((entry) => (
@@ -278,11 +323,11 @@ export default function Settings() {
                         <h2 className={"font-mono text-xl"}>GitHub</h2>
 
                         <p className={"font-mono text-sm text-gray-400"}>
-                            optional - add a personal access token for higher rate limits on GitHub.
+                            Optional — add a personal access token for higher rate limits on GitHub.
                         </p>
 
                         <SecretForm
-                            field={"fine-grained personal access token (read-only)"}
+                            field={"Fine-grained personal access token (read-only)"}
                             placeholder={"github_pat_..."}
                             isSet={patSet}
                             cmd={"set_github_pat"}

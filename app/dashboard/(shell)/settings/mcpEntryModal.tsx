@@ -7,7 +7,7 @@ import { call } from "@/lib/ipc";
 import type { RegistryEntryRow } from "@/lib/registry";
 import ToolListEditor from "./toolListEditor";
 
-// add ("+ add server") or edit ("edit") trigger + modal for one MCP server
+// add ("+ Add server") or edit ("Edit") trigger + modal for one MCP server
 export default function McpEntryModal({
     entry,
     onSaved,
@@ -25,8 +25,8 @@ export default function McpEntryModal({
     return (
         <ModalShell
             wide
-            title={entry ? "edit mcp server" : "new mcp server"}
-            submitLabel={entry ? "save →" : "add →"}
+            title={entry ? "Edit MCP server" : "New MCP server"}
+            submitLabel={entry ? "Save →" : "Add →"}
             action={async (formData: FormData) => {
                 try {
                     await call<string>("save_mcp_server", {
@@ -55,7 +55,7 @@ export default function McpEntryModal({
                         onClick={open}
                         className={"font-mono text-sm text-blue-400"}
                     >
-                        edit
+                        Edit
                     </button>
                 ) : (
                     <button
@@ -65,13 +65,13 @@ export default function McpEntryModal({
                             font-mono text-sm text-gray-400 transition-colors duration-200
                             hover:border-foreground hover:text-foreground`}
                     >
-                        + add server
+                        + Add server
                     </button>
                 )
             }
         >
             <Field
-                label={"name"}
+                label={"Name"}
                 name={"name"}
                 required
                 autoFocus
@@ -80,7 +80,7 @@ export default function McpEntryModal({
             />
 
             <Field
-                label={"server url"}
+                label={"Server URL"}
                 name={"serverUrl"}
                 type={"url"}
                 required
@@ -90,13 +90,13 @@ export default function McpEntryModal({
             />
 
             <Field
-                label={"auth token (optional)"}
+                label={"Auth token (optional)"}
                 name={"authToken"}
                 type={"password"}
                 autoComplete={"off"}
                 value={authToken}
                 onChange={(e) => setAuthToken(e.target.value)}
-                placeholder={entry?.has_token ? "•••• token set — leave blank to keep" : ""}
+                placeholder={entry?.has_token ? "•••• Token set — leave blank to keep" : ""}
             />
 
             {entry?.has_token && (
@@ -107,7 +107,7 @@ export default function McpEntryModal({
                         checked={clearToken}
                         onChange={(e) => setClearToken(e.target.checked)}
                     />
-                    clear stored token
+                    Clear stored token
                 </label>
             )}
 

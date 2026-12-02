@@ -13,7 +13,6 @@ import {
     useState,
 } from "react";
 import { Robot } from "@/app/dashboard/icons";
-import { DEFAULT_MODEL } from "@/lib/agent";
 import {
     canConnect,
     type CatalogEntry,
@@ -21,9 +20,12 @@ import {
     type WorkflowGraph,
     type WorkflowNode,
 } from "@/lib/workflow";
+import AgentPod, { POD_W } from "./agentPod";
+import type { DockIndex } from "./dock";
 import Edges, { type PendingEdge } from "./edges";
 import {
-    isChipEntry,
+    AGENT_S,
+    isAgentEntry,
     isEventEntry,
     isLiteralEntry,
     isModelEntry,
@@ -34,12 +36,11 @@ import {
 } from "./geometry";
 import type { GraphAction } from "./graphReducer";
 import Node, {
+    type DockDragHandler,
     type OnVarDragHandler,
     type OpenCronHandler,
     type OpenInfoHandler,
     type OpenPickerHandler,
-    type OpenSystemHandler,
-    type OpenToolsHandler,
     type OpenVariableHandler,
     type OpenWebhookHandler,
     type PortPointerDownHandler,
@@ -85,11 +86,6 @@ const FIT_MAX_ZOOM = 1;
 // model resolution — a connected model node wins; config.model is a
 // legacy-only fallback. Returns "" when a value edge feeds the model port
 // from a non-model (dynamic) upstream, or no slug is set.
-//
-// The saturn-agent node has no model field left to fall back to, and an unwired
-// port there means DEFAULT_MODEL rather than "no model" — without this the
-// reasoning select would lock on a node that will in fact run on a
-// reasoning-capable model (lib/agent.ts DEFAULT_MODEL, which the server runs on too).
 function resolveAgentModelSlug(graph: WorkflowGraph, node: WorkflowNode): string {
     const edge = graph.edges.find(
         (e) => e.kind === "value" && e.to.nodeId === node.id && e.to.portId === "model",
@@ -99,9 +95,7 @@ function resolveAgentModelSlug(graph: WorkflowGraph, node: WorkflowNode): string
         if (src?.type !== "model") return ""; // dynamic upstream — slug unknown
         return (src.config.model ?? "").trim();
     }
-    const configured = (node.config.model ?? "").trim();
-    if (configured) return configured;
-    return node.type === "saturn-agent" ? DEFAULT_MODEL : "";
+    return (node.config.model ?? "").trim();
 }
 
 // options for the agent's "output" dynamicOptions select: the resolved
@@ -169,15 +163,21 @@ export default function Canvas({
     modelReasoning,
     issuesByNode,
     varDrag,
+    dock,
+    dockHover,
+    openAgentId,
     onPortPointerDown,
     onOpenPicker,
     onOpenCron,
     onOpenWebhook,
-    onOpenTools,
     onOpenInfo,
     onOpenVariable,
-    onOpenSystem,
+    onOpenAgent,
+    onCloseAgent,
+    onUndock,
+    onPodDrag,
     onVarDrag,
+    onDockDrag,
     agentOpen,
     onToggleAgent,
     ref,
@@ -217,15 +217,27 @@ export default function Canvas({
     // in-flight variable drag (null when none) — drives the config-slot
     // highlighting, mirroring `drag` for ports
     varDrag: VarDrag | null;
+    // what is docked where (dock.ts, derived once per graph by the designer):
+    // docked nodes are not drawn, and neither is any edge leaving one
+    dock: DockIndex;
+    // the agent a compatible drag is over (it glows), or null
+    dockHover: string | null;
+    // the agent whose pod is open, or null; the pod renders here because its
+    // placement follows the view
+    openAgentId: string | null;
     onPortPointerDown: PortPointerDownHandler;
     onOpenPicker?: OpenPickerHandler;
     onOpenCron?: OpenCronHandler;
     onOpenWebhook?: OpenWebhookHandler;
-    onOpenTools?: OpenToolsHandler;
     onOpenInfo?: OpenInfoHandler;
     onOpenVariable?: OpenVariableHandler;
-    onOpenSystem?: OpenSystemHandler;
+    onOpenAgent?: (nodeId: string) => void;
+    onCloseAgent: () => void;
+    // the pod's × on a docked item, and a drag starting on its row
+    onUndock: (agentId: string, nodeId: string) => void;
+    onPodDrag: (agentId: string, nodeId: string, clientX: number, clientY: number) => void;
     onVarDrag?: OnVarDragHandler;
+    onDockDrag?: DockDragHandler;
     // the docked Saturn Agent panel (designer-owned state), toggled from the
     // canvas control cluster next to fit
     agentOpen: boolean;
@@ -246,6 +258,25 @@ export default function Canvas({
     const outerRef = useRef<HTMLDivElement>(null);
     const gestureRef = useRef<Gesture | null>(null);
 
+    // what is drawn and hit-tested: the graph minus its docked nodes. Edges are
+    // untouched — resolveEnd (edges.tsx) drops any edge whose node is missing,
+    // so an edge out of a docked node vanishes with it.
+    const visible = useMemo(
+        () => ({ nodes: graph.nodes.filter((n) => !dock.hidden.has(n.id)), edges: graph.edges }),
+        [graph, dock],
+    );
+
+    // the canvas's own size, for clamping the pod (the pod itself is never
+    // measured)
+    const [size, setSize] = useState({ w: 0, h: 0 });
+    useEffect(() => {
+        const el = outerRef.current;
+        if (!el) return;
+        const ro = new ResizeObserver(() => setSize({ w: el.clientWidth, h: el.clientHeight }));
+        ro.observe(el);
+        return () => ro.disconnect();
+    }, []);
+
     // mirror view into a ref so the native wheel listener and mid-gesture
     // conversions always read the live value (synced in an effect: refs must
     // not be written during render)
@@ -258,12 +289,12 @@ export default function Canvas({
     // runs once on mount so an off-origin graph isn't an empty first screen
     const fitView = () => {
         const el = outerRef.current;
-        if (!el || graph.nodes.length === 0) return;
+        if (!el || visible.nodes.length === 0) return;
         let minX = Infinity;
         let minY = Infinity;
         let maxX = -Infinity;
         let maxY = -Infinity;
-        for (const n of graph.nodes) {
+        for (const n of visible.nodes) {
             const entry = byKey[n.type];
             if (!entry) continue;
             minX = Math.min(minX, n.x);
@@ -324,6 +355,8 @@ export default function Canvas({
         const el = outerRef.current;
         if (!el) return;
         const onWheel = (e: WheelEvent) => {
+            // the open agent pod scrolls itself
+            if ((e.target as Element).closest?.("[data-pod]")) return;
             e.preventDefault();
             const rect = el.getBoundingClientRect();
             const px = e.clientX - rect.left;
@@ -477,7 +510,7 @@ export default function Canvas({
             const my = Math.min(g.startWY, wy);
             const mw = Math.abs(wx - g.startWX);
             const mh = Math.abs(wy - g.startWY);
-            const hit = graph.nodes
+            const hit = visible.nodes
                 .filter((n) => {
                     const entry = byKey[n.type];
                     if (!entry) return false;
@@ -509,7 +542,7 @@ export default function Canvas({
         : "";
 
     // per-node props derived purely from the graph + catalog: the overridden
-    // config fields, the dynamicOptions strings, and the rotated output anchor
+    // config fields, an agent's dock summary, and the rotated output anchor
     // (a portGeometry call per node — per PORT for event circles). None of it
     // depends on `view`, so it lives in a memo instead of the render body,
     // where every pan/zoom/marquee frame re-ran the lot.
@@ -525,12 +558,11 @@ export default function Canvas({
             {
                 entry: CatalogEntry;
                 overriddenIds: string;
-                outputOptions: string;
-                reasoningOptions: string;
+                dockSummary: string;
                 outAnchor: string;
             }
         >();
-        for (const node of graph.nodes) {
+        for (const node of visible.nodes) {
             const entry = byKey[node.type];
             if (!entry) continue;
             // config fields whose port is connected (dimmed as
@@ -544,43 +576,47 @@ export default function Canvas({
                     )
                     .map((f) => f.id)
                     .join(",") ?? "";
-            const outputOptions = entry.config?.some((f) => f.id === "output" && f.dynamicOptions)
-                ? agentOutputOptions(graph, node, modelModalities)
+            // what the agent square shows: its model (the slug a run would use,
+            // read from the full graph — a docked model is not in `visible`),
+            // whether a non-docked edge feeds "model", and its docked chips
+            const dockSummary = isAgentEntry(entry)
+                ? JSON.stringify({
+                      model: resolveAgentModelSlug(graph, node) || null,
+                      modelWired: graph.edges.some(
+                          (e) =>
+                              e.to.nodeId === node.id &&
+                              e.to.portId === "model" &&
+                              !dock.hidden.has(e.from.nodeId),
+                      ),
+                      chips: (dock.byAgent.get(node.id) ?? [])
+                          .filter((d) => d.portId !== "model")
+                          .map((d) => d.node.type),
+                  })
                 : "";
-            const reasoningOptions = entry.config?.some(
-                (f) => f.id === "reasoning" && f.dynamicOptions,
-            )
-                ? agentReasoningOptions(graph, node, modelReasoning)
-                : "";
-            // chip/model output anchor, rotated toward the agent it
+            // model/literal/variable output anchor, rotated toward what it
             // feeds — a "lx,ly" local offset so Node's memo can compare
             // it as a string (matches the edge anchor from geometry).
             // Event circles (schedule) pivot their flow output, so they
             // carry a "portId=lx,ly;…" map instead of a single pair.
             let outAnchor = "";
-            if (
-                isModelEntry(entry) ||
-                isChipEntry(entry) ||
-                isLiteralEntry(entry) ||
-                isVariableEntry(entry)
-            ) {
+            if (isModelEntry(entry) || isLiteralEntry(entry) || isVariableEntry(entry)) {
                 const out = entry.outputs[0];
                 if (out) {
-                    const p = portGeometry(node, entry, out.id, graph, byKey);
+                    const p = portGeometry(node, entry, out.id, visible, byKey);
                     outAnchor = `${p.x - node.x},${p.y - node.y}`;
                 }
             } else if (isEventEntry(entry)) {
                 outAnchor = [...entry.inputs, ...entry.outputs]
                     .map((p) => {
-                        const pos = portGeometry(node, entry, p.id, graph, byKey);
+                        const pos = portGeometry(node, entry, p.id, visible, byKey);
                         return `${p.id}=${pos.x - node.x},${pos.y - node.y}`;
                     })
                     .join(";");
             }
-            props.set(node.id, { entry, overriddenIds, outputOptions, reasoningOptions, outAnchor });
+            props.set(node.id, { entry, overriddenIds, dockSummary, outAnchor });
         }
         return props;
-    }, [graph, byKey, modelModalities, modelReasoning]);
+    }, [graph, visible, byKey, dock]);
 
     // honest port highlighting: for each node, the comma-joined ids of the ports
     // that would legally accept the current drag ("-" when none). Computed once
@@ -591,7 +627,7 @@ export default function Canvas({
     const connectableByNode = useMemo(() => {
         if (!drag) return null;
         const map = new Map<string, string>();
-        for (const node of graph.nodes) {
+        for (const node of visible.nodes) {
             const entry = byKey[node.type];
             if (!entry) {
                 map.set(node.id, "-");
@@ -608,7 +644,16 @@ export default function Canvas({
             map.set(node.id, ok.length ? ok.join(",") : "-");
         }
         return map;
-    }, [drag, graph, byKey]);
+    }, [drag, graph, visible, byKey]);
+
+    // the open pod: fixed width, centred under the square with a 12px gap so
+    // the square and its ports stay reachable, clamped into the canvas
+    // (≥200px of it showing) and scrolling past what fits
+    const openAgent = openAgentId ? graph.nodes.find((n) => n.id === openAgentId) : undefined;
+    const openEntry = openAgent ? byKey[openAgent.type] : undefined;
+    const podTop = openAgent
+        ? Math.max(8, Math.min(view.y + (openAgent.y + AGENT_S) * view.zoom + 12, size.h - 208))
+        : 0;
 
     return (
         <div
@@ -631,18 +676,17 @@ export default function Canvas({
             >
                 {/* edges render under the nodes */}
                 <Edges
-                    graph={graph}
+                    graph={visible}
                     byKey={byKey}
                     pending={pending}
                     selectedEdgeId={selectedEdgeId}
                     onSelect={onSelectEdge}
                     onDelete={onDeleteEdge}
                 />
-                {graph.nodes.map((node) => {
+                {visible.nodes.map((node) => {
                     const derived = nodeProps.get(node.id);
                     if (!derived) return null; // no catalog entry — nothing to draw
-                    const { entry, overriddenIds, outputOptions, reasoningOptions, outAnchor } =
-                        derived;
+                    const { entry, overriddenIds, dockSummary, outAnchor } = derived;
                     return (
                         <Node
                             key={node.id}
@@ -656,8 +700,8 @@ export default function Canvas({
                             dispatch={dispatch}
                             zoom={view.zoom}
                             overriddenIds={overriddenIds}
-                            outputOptions={outputOptions}
-                            reasoningOptions={reasoningOptions}
+                            dockSummary={dockSummary}
+                            dockHover={dockHover === node.id}
                             outAnchor={outAnchor}
                             connectable={
                                 connectableByNode ? (connectableByNode.get(node.id) ?? "-") : ""
@@ -674,11 +718,11 @@ export default function Canvas({
                             onOpenPicker={onOpenPicker}
                             onOpenCron={onOpenCron}
                             onOpenWebhook={onOpenWebhook}
-                            onOpenTools={onOpenTools}
                             onOpenInfo={onOpenInfo}
                             onOpenVariable={onOpenVariable}
-                            onOpenSystem={onOpenSystem}
+                            onOpenAgent={onOpenAgent}
                             onVarDrag={onVarDrag}
+                            onDockDrag={onDockDrag}
                         />
                     );
                 })}
@@ -694,13 +738,40 @@ export default function Canvas({
                     />
                 )}
             </div>
+            {openAgent && openEntry && isAgentEntry(openEntry) && (
+                <AgentPod
+                    key={openAgent.id}
+                    agent={openAgent}
+                    entry={openEntry}
+                    graph={graph}
+                    byKey={byKey}
+                    docked={dock.byAgent.get(openAgent.id) ?? []}
+                    outputOptions={agentOutputOptions(graph, openAgent, modelModalities)}
+                    reasoningOptions={agentReasoningOptions(graph, openAgent, modelReasoning)}
+                    dispatch={dispatch}
+                    onUndock={onUndock}
+                    onDragOut={onPodDrag}
+                    onClose={onCloseAgent}
+                    style={{
+                        left: Math.max(
+                            8,
+                            Math.min(
+                                view.x + (openAgent.x + AGENT_S / 2) * view.zoom - POD_W / 2,
+                                size.w - POD_W - 8,
+                            ),
+                        ),
+                        top: podTop,
+                        maxHeight: size.h - podTop - 8,
+                    }}
+                />
+            )}
             {graph.nodes.length === 0 && (
                 <p
                     className={
                         "pointer-events-none absolute inset-0 flex items-center justify-center font-mono text-sm text-gray-400"
                     }
                 >
-                    drag nodes from the toolbox · drag to pan · shift+drag to select
+                    Drag nodes from the toolbox · drag to pan · shift+drag to select
                 </p>
             )}
             {/* canvas controls, bottom-right: the agent toggle sits beside fit
@@ -711,8 +782,8 @@ export default function Canvas({
                     onClick={onToggleAgent}
                     onPointerDown={(e) => e.stopPropagation()}
                     aria-pressed={agentOpen}
-                    aria-label={"saturn agent"}
-                    title={"saturn agent"}
+                    aria-label={"Saturn Agent"}
+                    title={"Saturn Agent"}
                     className={`grid size-[22px] place-items-center rounded border bg-background
                         transition-colors ${
                             agentOpen
@@ -727,11 +798,11 @@ export default function Canvas({
                         type={"button"}
                         onClick={fitView}
                         onPointerDown={(e) => e.stopPropagation()}
-                        title={"zoom to fit"}
+                        title={"Zoom to fit"}
                         className={`border border-foreground/15 bg-background px-2 py-0.5
                             font-mono text-xs text-gray-400 transition-colors hover:text-foreground`}
                     >
-                        ⛶ fit
+                        ⛶ Fit
                     </button>
                 )}
             </div>

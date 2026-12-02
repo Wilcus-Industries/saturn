@@ -157,8 +157,7 @@ function patchLast(id: string, fn: (m: Assistant) => void) {
 // malformed frame is dropped, never thrown, so the stream survives it.
 function apply(sid: string, t: string, d: string) {
     // Every turn opens with this frame, but it only matters where nothing in
-    // this window called `send()`: a nested turn (a `saturn-agent` node) or a
-    // turn typed in another tab or device. There the optimistic user+assistant
+    // this window called `send()`: a turn typed in another tab or device. There the optimistic user+assistant
     // echo never happened and every later frame would land in the previous
     // reply. This frame IS that echo — and what lights the working indicator.
     // The sending tab set `streaming` synchronously in `send()` and has
@@ -235,8 +234,8 @@ function apply(sid: string, t: string, d: string) {
 // unlistened: a turn started here must keep landing while the chat is unmounted
 // by the dashboard ⇄ designer navigation, and while the user is reading a
 // different chat entirely. Frames are routed to their OWN session's slot; the
-// having-a-slot test is what stops a `saturn-agent` node run materializing a
-// chat the user never opened.
+// having-a-slot test is what stops a turn typed in another tab materializing a
+// chat this one never opened.
 //
 // The window guard is for the server render, which evaluates this client module
 // in Node: `onEvent` opens an EventSource on its first listener, and Node has

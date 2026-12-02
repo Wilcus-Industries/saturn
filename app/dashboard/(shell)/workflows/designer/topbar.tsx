@@ -79,7 +79,7 @@ export default function Topbar({
                     "rounded-full px-3 py-1 text-gray-400 transition-colors duration-200 hover:bg-foreground hover:text-background"
                 }
             >
-                ← workflows
+                ← Workflows
             </Link>
 
             <span className={"truncate"}>
@@ -91,8 +91,8 @@ export default function Topbar({
                 sm up (accessible name comes from aria-label either way). */}
             <Link
                 href={`/dashboard/workflows/runs?id=${workflowId}`}
-                aria-label={"runs"}
-                title={"run history"}
+                aria-label={"Runs"}
+                title={"Run history"}
                 className={`inline-flex shrink-0 items-center rounded-full border border-foreground/15
                     px-2 py-0.5 text-xs text-gray-400 transition-colors duration-200
                     hover:border-foreground/40 hover:text-foreground sm:px-3`}
@@ -101,7 +101,7 @@ export default function Topbar({
                     ↻
                 </span>
                 <span aria-hidden className={"hidden sm:inline"}>
-                    runs
+                    Runs
                 </span>
             </Link>
 
@@ -113,7 +113,7 @@ export default function Topbar({
                     MCP call finishes, then the run halts). */}
                 {events.length === 1 && (
                     <span
-                        title={"event fired by a test run"}
+                        title={"Event fired by a test run"}
                         className={"max-w-40 truncate text-gray-400"}
                     >
                         <span aria-hidden className={"text-amber-500"}>
@@ -127,7 +127,7 @@ export default function Topbar({
                         value={selectedEventId}
                         onChange={(e) => onSelectEvent(e.target.value)}
                         disabled={running}
-                        aria-label={"event to test"}
+                        aria-label={"Event to test"}
                         className={
                             "max-w-40 shrink-0 truncate rounded-full border border-foreground/15 bg-background px-2 py-0.5 text-gray-400 disabled:opacity-50"
                         }
@@ -147,20 +147,20 @@ export default function Topbar({
                             transition-colors duration-200 hover:bg-red-600 hover:text-white
                             dark:text-red-400`}
                     >
-                        ■ stop
+                        ■ Stop
                     </button>
                 ) : (
                     <button
                         type={"button"}
                         onClick={onRun}
                         disabled={events.length === 0}
-                        title={events.length === 0 ? "add an event node to run" : "test this event"}
+                        title={events.length === 0 ? "Add an event node to run" : "Test this event"}
                         className={`shrink-0 rounded-full border border-green-500 px-3 py-0.5 text-green-600
                             transition-colors duration-200 hover:bg-green-600 hover:text-white
                             disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent
                             disabled:hover:text-green-600 dark:text-green-400`}
                     >
-                        ▶ run
+                        ▶ Run
                     </button>
                 )}
                 {/* the workflow this page is editing no longer exists — leave,
@@ -190,7 +190,7 @@ export default function Topbar({
                         const r = e.currentTarget.getBoundingClientRect();
                         setPanelAnchor((cur) => (cur ? null : { x: r.left, y: r.bottom + 4 }));
                     }}
-                    title={"validation issues"}
+                    title={"Validation issues"}
                     className={`shrink-0 rounded-full border px-2 py-0.5 text-xs transition-colors duration-200 ${
                         errorCount > 0
                             ? "border-red-500/60 text-red-600 hover:bg-red-500/10 dark:text-red-400"
@@ -206,13 +206,13 @@ export default function Topbar({
                 {saving ? (
                     <span className={"text-gray-400"}>{FRAMES[frame]}</span>
                 ) : error ? (
-                    <span className={"text-red-500"}>save failed — retrying</span>
+                    <span className={"text-red-500"}>Save failed — retrying</span>
                 ) : dirty ? (
-                    <span className={"text-gray-400"} title={"unsaved changes"}>
+                    <span className={"text-gray-400"} title={"Unsaved changes"}>
                         ●
                     </span>
                 ) : (
-                    <span className={"text-gray-400"}>saved</span>
+                    <span className={"text-gray-400"}>Saved</span>
                 )}
             </span>
 

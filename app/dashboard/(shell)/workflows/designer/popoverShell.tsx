@@ -6,7 +6,7 @@ import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
 const MARGIN = 8;
 
 // Shared fixed-position popover shell for the designer's anchored popovers
-// (cronPopover / toolPickerPopover / pathPicker). Renders a z-40 backdrop that
+// (cronPopover / chipInfoPopover / pathPicker). Renders a z-40 backdrop that
 // swallows canvas events (pan/zoom frozen) and closes on click, plus a z-50
 // panel anchored near `anchor`.
 //

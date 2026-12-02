@@ -82,7 +82,7 @@ export default function AgentPanel({
                     "flex items-center gap-4 border-b border-foreground/15 px-3 py-1.5 font-mono text-xs"
                 }
             >
-                <h2 className={"text-[10px] uppercase tracking-wider text-gray-400"}>agent</h2>
+                <h2 className={"text-[10px] uppercase tracking-wider text-gray-400"}>Agent</h2>
                 {/* the wrapper carries ml-auto so the × stays pinned right while
                     the session list is still loading */}
                 <div className={"ml-auto"}>
@@ -99,7 +99,7 @@ export default function AgentPanel({
                 <button
                     type={"button"}
                     onClick={onClose}
-                    aria-label={"close agent"}
+                    aria-label={"Close agent"}
                     className={"text-gray-400 transition-colors hover:text-foreground"}
                 >
                     ×

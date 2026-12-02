@@ -41,7 +41,7 @@ export default function WebhookPopover({
                 setCopied(true);
                 setTimeout(() => setCopied(false), 1500);
             },
-            () => setError("could not copy"),
+            () => setError("Could not copy"),
         );
     };
 
@@ -67,27 +67,27 @@ export default function WebhookPopover({
                 "flex w-80 flex-col gap-2 border border-foreground/15 bg-background p-3 font-mono text-xs shadow-lg"
             }
         >
-            <span className={"text-[11px] text-gray-400"}>webhook url</span>
+            <span className={"text-[11px] text-gray-400"}>Webhook URL</span>
             {/* always rendered, so the shell's one-time clamp measures the final height */}
             <div
                 className={
                     "min-h-12 select-all break-all border border-foreground/15 bg-foreground/5 p-2 text-[11px]"
                 }
             >
-                {url ?? <span className={"text-gray-400"}>{error ? "no url" : "creating url…"}</span>}
+                {url ?? <span className={"text-gray-400"}>{error ? "No URL" : "Creating URL…"}</span>}
             </div>
             <div className={"flex items-center gap-2"}>
                 <button type={"button"} onClick={copy} disabled={!url} className={button}>
-                    {copied ? "copied" : "copy"}
+                    {copied ? "Copied" : "Copy"}
                 </button>
                 <button
                     type={"button"}
                     onClick={() => void regenerate()}
                     disabled={!url || pending}
-                    title={"the old url stops working"}
+                    title={"The old URL stops working"}
                     className={button}
                 >
-                    {pending ? "…" : "regenerate"}
+                    {pending ? "…" : "Regenerate"}
                 </button>
             </div>
             {error && (
@@ -99,7 +99,7 @@ export default function WebhookPopover({
                 POST to this URL to trigger the workflow; the body arrives on the payload port.
             </p>
             <p className={"text-[10px] text-amber-600 dark:text-amber-400"}>
-                anyone with the url can trigger this workflow — regenerate it if it leaks.
+                Anyone with the URL can trigger this workflow — regenerate it if it leaks.
             </p>
         </PopoverShell>
     );

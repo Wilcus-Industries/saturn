@@ -27,7 +27,7 @@ export default function DesignerHost({ hidden }: { hidden: boolean }) {
     const load = useCallback(async () => {
         // pre-validate so a junk id fails here with a readable message rather
         // than as a bare "Invalid workflow id" from three commands at once
-        if (!UUID_RE.test(id)) throw new Error("no such workflow");
+        if (!UUID_RE.test(id)) throw new Error("No such workflow");
         // user-registered mcp servers/skills/memory/variables join the static
         // catalog as nodes; everything the page needs rides one fan-out
         const [workflow, registry, sessions, githubLinked] = await Promise.all([
@@ -73,9 +73,9 @@ export default function DesignerHost({ hidden }: { hidden: boolean }) {
             {loading || models.loading || error || !data ? (
                 <div className={"flex flex-1 items-center justify-center"}>
                     {loading || models.loading ? (
-                        <Loading what={"loading designer"} />
+                        <Loading what={"Loading designer"} />
                     ) : (
-                        <ErrorNote error={error ?? "no such workflow"} retry={reload} />
+                        <ErrorNote error={error ?? "No such workflow"} retry={reload} />
                     )}
                 </div>
             ) : (

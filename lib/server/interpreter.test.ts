@@ -3,12 +3,12 @@ import { describe, expect, it } from "vitest";
 import { type ConsoleLine, compare, type Effects, runWorkflow } from "@/lib/server/interpreter";
 import type { WorkflowGraph } from "@/lib/workflow";
 
-// No case here has an agent, saturn or integration send; these refuse loudly
+// No case here has an agent or integration send; these refuse loudly
 // if one appears. The production wiring of every effect is runner.ts's to test.
 const refuse = async (): Promise<never> => {
     throw new Error("no effect in these cases");
 };
-const effects: Effects = { send: refuse, model: refuse, tool: refuse, saturn: refuse, history: refuse, record: refuse };
+const effects: Effects = { send: refuse, model: refuse, tool: refuse, history: refuse, record: refuse };
 
 const node = (id: string, type: string, config: Record<string, string> = {}) => ({ id, type, x: 0, y: 0, config });
 const edge = (from: [string, string], to: [string, string], kind: "flow" | "value") => ({

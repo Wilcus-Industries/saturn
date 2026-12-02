@@ -19,7 +19,7 @@ const SEGMENTS: {
     activeClass: string;
 }[] = [
     {
-        label: "off",
+        label: "Off",
         patch: { enabled: false },
         isActive: (t) => !t.enabled,
         isDisabled: () => false,
@@ -27,20 +27,20 @@ const SEGMENTS: {
         activeClass: "bg-foreground/15 text-foreground",
     },
     {
-        label: "read",
+        label: "Read",
         patch: { enabled: true, access: "read" },
         isActive: (t) => t.enabled && t.access === "read",
         isDisabled: (t) => t.readOnly === false,
         disabledTitle:
-            "server declares this tool write-capable — a read-only grant can't be enforced",
+            "Server declares this tool write-capable — a read-only grant can't be enforced.",
         activeClass: "bg-blue-500/20 text-blue-400",
     },
     {
-        label: "read+write",
+        label: "Read+write",
         patch: { enabled: true, access: "write" },
         isActive: (t) => t.enabled && t.access === "write",
         isDisabled: (t) => t.readOnly === true,
-        disabledTitle: "server declares this tool read-only — read is all it can do",
+        disabledTitle: "Server declares this tool read-only — read is all it can do.",
         activeClass: "bg-yellow-500/20 text-yellow-500",
     },
 ];
@@ -63,11 +63,11 @@ export default function ToolListEditor({
 
     return (
         <div className={"flex flex-col gap-2"}>
-            <span className={"font-mono text-xs text-gray-400"}>tools</span>
+            <span className={"font-mono text-xs text-gray-400"}>Tools</span>
 
             {tools.length === 0 && (
                 <p className={"font-mono text-xs text-gray-400"}>
-                    no tools allowed yet — add the tools this server may expose
+                    No tools allowed yet — add the tools this server may expose.
                 </p>
             )}
 
@@ -80,8 +80,8 @@ export default function ToolListEditor({
                             <input
                                 value={tool.name}
                                 onChange={(e) => update(i, { name: e.target.value })}
-                                placeholder={"tool name"}
-                                aria-label={`tool ${i + 1} name`}
+                                placeholder={"Tool name"}
+                                aria-label={`Tool ${i + 1} name`}
                                 className={`min-w-0 rounded-lg border border-foreground/15 bg-background px-3 py-2
                                     font-mono text-sm`}
                             />
@@ -97,7 +97,7 @@ export default function ToolListEditor({
                     </div>
                     <div
                         role={"radiogroup"}
-                        aria-label={`tool ${i + 1} access`}
+                        aria-label={`Tool ${i + 1} access`}
                         className={"flex shrink-0 overflow-hidden rounded-lg border border-foreground/15"}
                     >
                         {SEGMENTS.map((segment) => {
@@ -130,7 +130,7 @@ export default function ToolListEditor({
                         <button
                             type={"button"}
                             onClick={() => setTools(tools.filter((_, j) => j !== i))}
-                            aria-label={`remove tool ${i + 1}`}
+                            aria-label={`Remove tool ${i + 1}`}
                             className={"px-1 font-mono text-sm text-gray-400 hover:text-red-500"}
                         >
                             ✕
@@ -149,7 +149,7 @@ export default function ToolListEditor({
                         font-mono text-xs text-gray-400 transition-colors duration-200
                         hover:border-foreground hover:text-foreground`}
                 >
-                    + add tool
+                    + Add tool
                 </button>
             )}
 

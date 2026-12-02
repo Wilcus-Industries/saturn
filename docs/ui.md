@@ -118,6 +118,27 @@ height. That is the price of `<main>` never scrolling; the terms live in
 stale. Growing the calc to "pay for" the negative margin is what hangs the box
 past the padding box and puts a scrollbar back.
 
+**The workflows tab is a stage of floating pods** (`app/dashboard/podStage.tsx`),
+breaking out of the column the same way (`w-[calc(100vw-4rem)]`, `<main>`'s
+width less its `p-8`). `PodStage` knows nothing about workflows: it takes
+`{ key, label, render(open) }` per pod plus `open` / `onOpenChange`, and owns
+the physics (centre magnet, collisions, drag and fling, a rAF loop that stops
+once the pods are still) and each pod's frame. Tap opens a pod in place; the
+caller's `render(true)` is what shows. A closed pod must hold no interactive
+element, because a pointer-down anywhere else on it starts a drag. Below 48rem
+the open pod's contents go in a still panel above the stage; under
+`prefers-reduced-motion` there is no physics, only a wrapping row of the same
+pods. `workflowCard.tsx` is one workflow's pod — closed: emoji, name, last run,
+"Off"; open: the designer link, the runs chip, `ActiveToggle`, delete and the
+create/edit form (`WorkflowForm`, also inside the dashed "+" pod). There is no
+workflow modal any more.
+
+**The memory tab is the same stage.** `memory/page.tsx` renders one pod per
+store — closed: emoji, name, item count; open: the link into the store, delete
+(never for Saturn's own store) and the name/emoji/note form (`StoreForm`, also
+inside the dashed "+" pod). `EntryModal` no longer has a `memory` kind; skills
+are its only caller.
+
 Fonts come from `next/font/google`, downloaded at **build** time and served from
 the app's own origin, which is what lets them load under `default-src 'self'`.
 The CSP and the other security headers are `next.config.ts`'s `headers()`.
@@ -248,8 +269,7 @@ so the sidebar shows the title while the reply is still streaming, and a failed
 or slow title call leaves `chat N` for the next turn to retry. The write is
 conditional on the name still being the default, so a rename by the user (the
 pencil) or by the `rename_chat` tool wins, and a name anybody chose is never
-replaced. A `saturn-agent` node's nested turn never titles — its session is
-bound by name (`docs/nodes.md`).
+replaced.
 
 **The server owns the stream.** `saturn_send` returns the moment the turn is
 started — after `saturn.sendTurn` has checked the session is the caller's and
@@ -263,9 +283,8 @@ caller — and pushes frames to that user:
 
 `d` is text for `u` (the user's message), `r` (reasoning), `c` (content) and `e`
 (error), and a JSON string for the rest: `ts` `{id,name,args}`, `te`
-`{id,ok,result}`, `g` `{id,graph}`. Every turn opens with `u`, typed or nested:
-a tab that did not send it — another tab, another device, a `saturn-agent` node —
-has no optimistic echo, and `u` is what gives the later frames a fresh assistant
+`{id,ok,result}`, `g` `{id,graph}`. Every turn opens with `u`: a tab that did
+not send it — another tab, another device — has no optimistic echo, and `u` is what gives the later frames a fresh assistant
 row to land in instead of the previous reply. The sending tab is already
 `streaming` and skips it. The rest is the hosted NDJSON stream's vocabulary
 unchanged, which is why the client's decoder is the same code it was. `saturn-done` is emitted on every path including
@@ -291,7 +310,7 @@ a slot per visited session, `{ messages, streaming, draft }`, written by two
 `onEvent` listeners registered once per tab (skipped on the server render, where
 Node has no `EventSource`). Why, and why keyed by session, is that file's header.
 Frames route to their own session's slot; **having a slot** is what stops a
-`saturn-agent` node run writing into a chat the user never opened.
+turn typed in another tab writing into a chat this one never opened.
 
 Two chats can stream at once, which is why `saturn_stop` takes a session
 id: `saturn.cancelFlag` / `cancelSession` keep one `AbortController` per session
@@ -409,6 +428,6 @@ with `history.replaceState`.
 ## Duplication left over from the parallel build
 
 `docs/open-decisions.md` §3.10 tracks what the four concurrent UI lanes solved
-separately — a third modal of the same shape, ten copies of a dead error
+separately — ten copies of a dead error
 fallback, `relativeTime` living in `workflowCard.tsx`. None of it is broken; all
 of it is code someone will read.

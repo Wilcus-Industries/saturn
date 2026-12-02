@@ -29,9 +29,11 @@ import { takeHandoff } from "@/app/dashboard/(shell)/agentChatStore";
 import AgentPanel from "./agentPanel";
 import Canvas, { type CanvasHandle, type PendingDrag } from "./canvas";
 import ConsolePanel from "./console";
+import { dock, dockIndex, dockPortFor, undock, withDocked } from "./dock";
 import type { PendingEdge } from "./edges";
 import EntryIcon from "./entryIcon";
 import {
+    AGENT_S,
     GRID,
     grabOffsetY,
     HEADER_H,
@@ -42,19 +44,16 @@ import {
 import ModelLogo from "./modelLogo";
 import { graphReducer, initHistory } from "./graphReducer";
 import type {
+    DockDragHandler,
     OpenCronHandler,
     OpenInfoHandler,
     OpenPickerHandler,
-    OpenSystemHandler,
-    OpenToolsHandler,
     OpenVariableHandler,
     OpenWebhookHandler,
     PortPointerDownHandler,
 } from "./node";
 import ChipInfoPopover from "./chipInfoPopover";
 import CronPopover from "./cronPopover";
-import SystemPopover from "./systemPopover";
-import ToolPickerPopover from "./toolPickerPopover";
 import { describeCron } from "@/lib/cron";
 import { variableIdFromNodeType, variableSentinel } from "@/lib/registry";
 import PathPicker, { type PickerSample } from "./pathPicker";
@@ -119,6 +118,35 @@ function useWindowDrag(
     }, [active]);
 }
 
+// the agent whose square or pod is topmost under a client point, or null.
+// elementsFromPoint sees through the dragged node (and the ghost is
+// pointer-events-none), so a drag finds what it is over.
+function dockAt(x: number, y: number): string | null {
+    for (const el of document.elementsFromPoint(x, y)) {
+        const id = (el as HTMLElement).closest?.<HTMLElement>("[data-dock]")?.dataset.dock;
+        if (id) return id;
+    }
+    return null;
+}
+
+// whether agentId would take a node of entry `src` at all (the glow test)
+function takes(
+    graph: WorkflowGraph,
+    byKey: Record<string, CatalogEntry>,
+    agentId: string | null,
+    src: CatalogEntry | undefined,
+): boolean {
+    const agent = agentId ? graph.nodes.find((n) => n.id === agentId) : undefined;
+    const entry = agent ? byKey[agent.type] : undefined;
+    return !!entry && !!src && dockPortFor(entry, src) !== null;
+}
+
+// the toast for a dock that replaced a single slot (model, memory, chat)
+const replacedNote = (src: CatalogEntry | undefined) => {
+    const kind = src && (isModelEntry(src) ? "model" : chipKind(src));
+    return `Replaced the agent's ${kind === "session" ? "chat" : (kind ?? "previous one")}`;
+};
+
 export default function Designer({
     active,
     openNonce,
@@ -171,6 +199,10 @@ export default function Designer({
         return map;
     }, [userCatalog, nodeTypeKey]);
 
+    // which chips and models are docked in which agent — derived, never stored
+    // (dock.ts). The canvas draws the graph minus `hidden`.
+    const dockIx = useMemo(() => dockIndex(present, byKey), [present, byKey]);
+
     // both maps flatten across every provider
     // slug → output modalities, driving the agent node's output select
     const modelModalities = useMemo(
@@ -214,15 +246,18 @@ export default function Designer({
     );
     // node id → the worst level an issue pins to it (error wins over warning);
     // a node absent from the map has no issue. Feeds the canvas's per-node dot.
+    // An issue on a docked node (not drawn) rolls up onto every agent it is in.
     const issuesByNode = useMemo(() => {
         const map = new Map<string, "error" | "warning">();
         for (const issue of issues) {
             if (!issue.nodeId) continue;
-            if (issue.level === "error") map.set(issue.nodeId, "error");
-            else if (!map.has(issue.nodeId)) map.set(issue.nodeId, "warning");
+            for (const id of dockIx.agentsOf.get(issue.nodeId) ?? [issue.nodeId]) {
+                if (issue.level === "error") map.set(id, "error");
+                else if (!map.has(id)) map.set(id, "warning");
+            }
         }
         return map;
-    }, [issues]);
+    }, [issues, dockIx]);
 
     // selection lives outside history so undo/redo doesn't thrash it
     const [selection, setSelection] = useState<Set<string>>(new Set());
@@ -242,12 +277,45 @@ export default function Designer({
     const deleteEdge = useCallback((id: string) => {
         dispatch({ type: "deleteEdge", id });
     }, []);
+
+    // the agent whose pod is open (agentPod.tsx), outside history like the
+    // selection. It holds only while the selection is exactly that agent — see
+    // the check just below — so everything that changes the selection (an
+    // empty-canvas click, the Escape ladder, a marquee, another node, a delete,
+    // handleAgentGraph) closes it, and nothing reopens it by itself.
+    const [openAgentId, setOpenAgentId] = useState<string | null>(null);
+    if (openAgentId && !(selection.size === 1 && selection.has(openAgentId))) setOpenAgentId(null);
+    // select an agent and open its pod (a dock gesture's landing, an issue)
+    const showAgent = useCallback(
+        (id: string) => {
+            selectNodes(new Set([id]));
+            setOpenAgentId(id);
+        },
+        [selectNodes],
+    );
+    // an agent click: opens its pod, or closes it when it is the open one.
+    // Stable — the memoized Node holds it.
+    const toggleAgent = useCallback(
+        (id: string) => {
+            selectNodes(new Set([id]));
+            setOpenAgentId((cur) => (cur === id ? null : id));
+        },
+        [selectNodes],
+    );
+    // the agent a compatible chip/model drag is over (it glows), or null
+    const [dockHover, setDockHover] = useState<string | null>(null);
+
     // clicking a node-bearing issue in the topbar's issues panel selects that
     // node — routed through selectNodes (stable), which also clears any edge
-    // selection so the two selection kinds stay mutually exclusive
+    // selection so the two selection kinds stay mutually exclusive. A docked
+    // node is not drawn, so its (first) agent is selected and opened instead.
     const selectIssueNode = useCallback(
-        (nodeId: string) => selectNodes(new Set([nodeId])),
-        [selectNodes],
+        (nodeId: string) => {
+            const agentId = dockIx.agentsOf.get(nodeId)?.[0];
+            if (agentId) showAgent(agentId);
+            else selectNodes(new Set([nodeId]));
+        },
+        [selectNodes, showAgent, dockIx],
     );
 
     // saved snapshot as state (not a ref) so a successful save re-renders
@@ -314,7 +382,7 @@ export default function Designer({
             // the swapped-in graph may reuse node ids for different nodes — the
             // cheap membership check below can't see that, so drop the selection
             selectNodes(new Set());
-            notify("agent updated the graph");
+            notify("Agent updated the graph");
         },
         [notify, selectNodes],
     );
@@ -368,7 +436,7 @@ export default function Designer({
                     const label = entry?.config?.some((f) => f.id === "cron")
                         ? cron
                             ? describeCron(cron)
-                            : "not scheduled"
+                            : "Not scheduled"
                         : (entry?.label ?? n.type);
                     return { id: n.id, label };
                 }),
@@ -449,7 +517,7 @@ export default function Designer({
                     // (`error` is already a whole message, so it goes on the
                     // console verbatim, unprefixed)
                     if (r.status === "error" && !sawError) {
-                        emit({ kind: "error", text: r.error || "run failed" });
+                        emit({ kind: "error", text: r.error || "Run failed" });
                     }
                     finish();
                 }),
@@ -457,7 +525,7 @@ export default function Designer({
                 // among the lost (or a server restart took the run with it), and
                 // waiting on it would leave the topbar on "stop" until a reload
                 onEvent(RECONNECTED, () => {
-                    emit({ kind: "warn", text: "connection lost — run status unknown, see runs" });
+                    emit({ kind: "warn", text: "Connection lost — run status unknown, see runs" });
                     finish();
                 }),
             ]);
@@ -490,7 +558,7 @@ export default function Designer({
             // a failed pre-save lands here too — better to say so than to run
             // the stale graph the database still holds
             const message = err instanceof Error ? err.message : String(err);
-            emit({ kind: "error", text: `run failed: ${message}` });
+            emit({ kind: "error", text: `Run failed: ${message}` });
             finish();
         }
     };
@@ -505,9 +573,14 @@ export default function Designer({
         setPrevPresent(present);
         // only a MEMBERSHIP change can strand a selection — a drag/nudge frame
         // rewrites positions, so skip the id scan (and the possible re-render)
-        // then. replaceGraph is the one action that can swap ids at equal count;
-        // handleAgentGraph, its only dispatcher, clears the selection itself.
-        if (selection.size && present.nodes.length !== prevPresent.nodes.length) {
+        // then. replaceGraph can swap ids at equal count (a dock that replaces
+        // a model, the agent's saved graph), so ids are compared in place too —
+        // a drag frame keeps every id where it was, so that check stays cheap.
+        if (
+            selection.size &&
+            (present.nodes.length !== prevPresent.nodes.length ||
+                present.nodes.some((n, i) => n.id !== prevPresent.nodes[i].id))
+        ) {
             const alive = new Set(present.nodes.map((n) => n.id));
             const kept = [...selection].filter((id) => alive.has(id));
             if (kept.length !== selection.size) setSelection(new Set(kept));
@@ -531,6 +604,8 @@ export default function Designer({
         // config.model and show the model's display name on the ghost)
         config?: Record<string, string>;
         label?: string;
+        // a docked item dragged out of its agent's pod (not a toolbox spawn)
+        move?: { nodeId: string; fromAgentId: string };
     } | null>(null);
     const spawnEntry = spawn ? byKey[spawn.key] : null;
 
@@ -584,12 +659,48 @@ export default function Designer({
                     kind: byKey[spawnKey]?.secret === false ? "regular" : "secret",
                     hoverKey: varHoverKeyAt(e.clientX, e.clientY),
                 });
+            // a chip or model over an agent that would take it glows it — never
+            // the agent it is being dragged out of
+            const over = dockAt(e.clientX, e.clientY);
+            setDockHover(
+                over !== spawn?.move?.fromAgentId &&
+                    takes(present, byKey, over, spawnKey ? byKey[spawnKey] : undefined)
+                    ? over
+                    : null,
+            );
         },
         onUp: (e) => {
             const preset = spawn?.config;
+            const move = spawn?.move;
             setSpawn(null);
             setVarDrag(null);
+            setDockHover(null);
             if (!spawnKey) return; // no active spawn (unreachable — guarded above)
+            const over = dockAt(e.clientX, e.clientY);
+            // a docked item dragged out of its pod: onto another agent moves it
+            // there, onto bare canvas leaves it loose there, anywhere else (its
+            // own square or pod, off the canvas) cancels. One undo step.
+            if (move) {
+                const point = canvasRef.current?.clientToWorld(e.clientX, e.clientY);
+                const node = present.nodes.find((n) => n.id === move.nodeId);
+                const entry = byKey[spawnKey];
+                if (!node || !entry || over === move.fromAgentId || (!over && !point)) return;
+                const out = undock(
+                    present,
+                    move.fromAgentId,
+                    move.nodeId,
+                    point && !over
+                        ? { x: point.x - nodeWidth(entry) / 2, y: point.y - grabOffsetY(entry) }
+                        : undefined,
+                );
+                const moved = over ? dock(out, byKey, over, node) : null;
+                if (over && !moved) return;
+                flushNudge();
+                dispatch({ type: "replaceGraph", graph: moved?.graph ?? out });
+                if (moved?.replaced) notify(replacedNote(entry));
+                if (over) showAgent(over);
+                return;
+            }
             // a variable dropped onto an app/event config box snaps in as its
             // {{var:<uuid>}} sentinel — no edge, no standalone box. Resolve the
             // drop zone geometrically (the ghost is pointer-events-none).
@@ -606,34 +717,55 @@ export default function Designer({
                         value: variableSentinel(varId),
                         dropPortEdges: true,
                     });
-                    notify(`set ${byKey[spawnKey]?.label ?? "variable"}`);
+                    notify(`Set ${byKey[spawnKey]?.label ?? "variable"}`);
                     return;
                 }
+            }
+            // fresh object per spawn — never share a mutable config; catalog
+            // field defaults seed first, a toolbox preset wins
+            const entry = byKey[spawnKey];
+            const config = { ...(entry ? defaultNodeConfig(entry) : {}), ...(preset ?? {}) };
+            // a chip or model dropped on an agent (its square or open pod) docks
+            // there — placed just below the square, where it would sit if it
+            // ever came loose — and the pod opens. One undo step.
+            const agent = over ? present.nodes.find((n) => n.id === over) : undefined;
+            const docked =
+                agent && entry
+                    ? dock(present, byKey, agent.id, {
+                          id: crypto.randomUUID(),
+                          type: spawnKey,
+                          x: agent.x + (AGENT_S - nodeWidth(entry)) / 2,
+                          y: agent.y + AGENT_S + 2 * GRID,
+                          config,
+                      })
+                    : null;
+            if (agent && docked) {
+                flushNudge();
+                dispatch({ type: "replaceGraph", graph: docked.graph });
+                if (docked.replaced) notify(replacedNote(entry));
+                showAgent(agent.id);
+                return;
             }
             const point = canvasRef.current?.clientToWorld(e.clientX, e.clientY);
             // clientToWorld returns null when the pointer is outside the canvas
             // bounds — the drop missed its target, so say so instead of no-oping
             if (!point) {
-                notify("drop on the canvas to place the node");
+                notify("Drop on the canvas to place the node");
                 return;
             }
             // one event node per workflow — the toolbox chip is already disabled
             // when one exists; this guards any other drop path (e.g. dropping a
             // ghost that was mid-flight when the graph gained its event)
             if (byKey[spawnKey]?.category === "events" && events.length > 0) {
-                notify("one event node per workflow — remove the existing one first");
+                notify("One event node per workflow — remove the existing one first");
                 return;
             }
             // rectangles drop with the header centered under the pointer;
             // model circles / event blocks / grant chips center the block itself
             // (grabOffsetY encodes the per-shape grab center — see geometry.ts).
             // Placement is free-form — no grid snap.
-            const entry = byKey[spawnKey];
             const w = entry ? nodeWidth(entry) : NODE_W;
             const dy = entry ? grabOffsetY(entry) : HEADER_H / 2;
-            // fresh object per spawn — never share a mutable config; catalog
-            // field defaults seed first, a toolbox preset wins
-            const config = { ...(entry ? defaultNodeConfig(entry) : {}), ...(preset ?? {}) };
             dispatch({
                 type: "addNode",
                 node: {
@@ -648,8 +780,60 @@ export default function Designer({
         onCancel: () => {
             setSpawn(null);
             setVarDrag(null);
+            setDockHover(null);
         },
     });
+
+    // a pod row dragged out: the same ghost and drop machinery as a toolbox
+    // spawn, carrying which node leaves which agent
+    const startPodDrag = (agentId: string, nodeId: string, x: number, y: number) => {
+        const node = present.nodes.find((n) => n.id === nodeId);
+        if (node)
+            setSpawn({
+                key: node.type,
+                x,
+                y,
+                config: node.config,
+                label: node.config.model || undefined,
+                move: { nodeId, fromAgentId: agentId },
+            });
+    };
+    // the pod's × on a docked item
+    const undockItem = (agentId: string, nodeId: string) => {
+        flushNudge();
+        dispatch({ type: "replaceGraph", graph: undock(present, agentId, nodeId) });
+    };
+    // a loose chip/model dragged alone over the canvas (Node → this): glow the
+    // agent that would take it, and on release dock it there, built from the
+    // pre-drag graph so undo puts it back where the drag began. Stable — the
+    // memoized Node holds it — so it reads the graph and catalog through refs.
+    const handleDockDrag: DockDragHandler = useCallback(
+        (p) => {
+            if (!p) {
+                setDockHover(null);
+                return false;
+            }
+            const graph = p.before ?? graphRef.current;
+            const node = graph.nodes.find((n) => n.id === p.nodeId);
+            const over = dockAt(p.x, p.y);
+            const target =
+                node && takes(graph, byKeyRef.current, over, byKeyRef.current[node.type]) ? over : null;
+            if (!p.before) {
+                setDockHover(target);
+                return false;
+            }
+            setDockHover(null);
+            const docked = target && node ? dock(p.before, byKeyRef.current, target, node) : null;
+            if (!target || !docked) return false;
+            flushNudge();
+            dispatch({ type: "cancelDrag", before: p.before });
+            dispatch({ type: "replaceGraph", graph: docked.graph });
+            if (docked.replaced) notify(replacedNote(byKeyRef.current[node!.type]));
+            showAgent(target);
+            return true;
+        },
+        [flushNudge, notify, showAgent],
+    );
 
     // port drag → edge creation. The port button holds pointer capture, so
     // pointermove/up bubble to window regardless of what's under the pointer.
@@ -682,12 +866,12 @@ export default function Designer({
             const { nodeId, portId, kind, dir } = target.dataset;
             if (!nodeId || !portId) return; // a [data-port] element always carries both
             if (kind !== pendingDrag.kind) {
-                notify("flow and value ports don't connect");
+                notify("Flow and value ports don't connect");
                 return;
             }
             if (dir !== "in" && dir !== "out") return; // malformed dataset (unreachable)
             if (dir === pendingDrag.dir) {
-                notify("connect an output to an input");
+                notify("Connect an output to an input");
                 return;
             }
             // drags may start from an input port — the stored edge is always out→in
@@ -697,7 +881,7 @@ export default function Designer({
             // ordered cheap reason checks so the failure names the actual
             // problem; canConnect stays authoritative for the final accept.
             if (from.nodeId === to.nodeId) {
-                notify("can't connect a node to itself");
+                notify("Can't connect a node to itself");
                 return;
             }
             const toNode = present.nodes.find((n) => n.id === to.nodeId);
@@ -705,11 +889,11 @@ export default function Designer({
             const fromNode = present.nodes.find((n) => n.id === from.nodeId);
             const srcChip = chipKind(fromNode ? byKey[fromNode.type] : undefined);
             if (toPort?.accepts && srcChip !== toPort.accepts) {
-                notify(`this port only takes a ${toPort.accepts} chip`);
+                notify(`This port only takes a ${toPort.accepts} chip`);
                 return;
             }
             if (srcChip && !toPort?.accepts) {
-                notify("grant chips only connect to an agent's matching port");
+                notify("Grant chips only connect to an agent's matching port");
                 return;
             }
             const duplicate = present.edges.some(
@@ -718,11 +902,11 @@ export default function Designer({
                     edge.to.nodeId === to.nodeId && edge.to.portId === to.portId,
             );
             if (duplicate) {
-                notify("already connected");
+                notify("Already connected");
                 return;
             }
             if (!canConnect(present, from, to, byKey)) {
-                notify("can't connect these ports");
+                notify("Can't connect these ports");
                 return;
             }
             // the value-input single-edge limit replaces the old edge atomically
@@ -734,7 +918,7 @@ export default function Designer({
                 edge: { id: crypto.randomUUID(), from, to, kind: pendingDrag.kind },
                 replacing,
             });
-            if (replacing.length) notify("replaced the existing connection");
+            if (replacing.length) notify("Replaced the existing connection");
         },
         onCancel: () => {
             setPendingDrag(null);
@@ -831,59 +1015,7 @@ export default function Designer({
         setCronEdit(null);
     };
 
-    // mcp-server-node tool picker popover: same before/commit undo coalescing
-    // as the cron popover — one undo step for the whole editing session
-    const [toolsEdit, setToolsEdit] = useState<{
-        nodeId: string;
-        anchor: { x: number; y: number };
-        before: WorkflowGraph;
-    } | null>(null);
-
-    const openTools: OpenToolsHandler = useCallback((anchor, nodeId) => {
-        setToolsEdit({ nodeId, anchor, before: graphRef.current });
-    }, []);
-
-    const handleToolsChange = (value: string) => {
-        setToolsEdit((cur) => {
-            if (cur) dispatch({ type: "setConfig", nodeId: cur.nodeId, field: "exclude", value });
-            return cur;
-        });
-    };
-    const closeTools = () => {
-        if (toolsEdit) dispatch({ type: "commitConfig", before: toolsEdit.before });
-        setToolsEdit(null);
-    };
-
-    // agent-node system-prompt popover: same before/commit undo coalescing as
-    // the cron popover — the whole editing session is one undo step. `initial`
-    // snapshots config.system when the popover opens; the textarea drives itself
-    // and each keystroke dispatches setConfig onto the graph.
-    const [systemEdit, setSystemEdit] = useState<{
-        nodeId: string;
-        anchor: { x: number; y: number };
-        initial: string;
-        before: WorkflowGraph;
-    } | null>(null);
-
-    const openSystem: OpenSystemHandler = useCallback((anchor, nodeId) => {
-        const graph = graphRef.current;
-        const node = graph.nodes.find((n) => n.id === nodeId);
-        setSystemEdit({ nodeId, anchor, initial: node?.config.system ?? "", before: graph });
-    }, []);
-
-    const handleSystemChange = useCallback((value: string) => {
-        setSystemEdit((cur) => {
-            if (cur)
-                dispatch({ type: "setConfig", nodeId: cur.nodeId, field: "system", value });
-            return cur;
-        });
-    }, []);
-    const closeSystem = () => {
-        if (systemEdit) dispatch({ type: "commitConfig", before: systemEdit.before });
-        setSystemEdit(null);
-    };
-
-    // skill/memory chip info popover: read-only, so no undo coalescing — the
+    // loose grant chip info popover: read-only, so no undo coalescing — the
     // entry is resolved through byKeyRef at open time (memo-safe, like the
     // other popover openers) and snapshotted into state
     const [infoView, setInfoView] = useState<{
@@ -1008,12 +1140,14 @@ export default function Designer({
     }, [dirty]);
 
     // Cmd/Ctrl+D: copies of the selected nodes plus the edges running between
-    // them, offset a grid cell, selected afterwards; one undo step
+    // them, offset a grid cell, selected afterwards; one undo step. What is
+    // docked only in a selected agent is copied with it, edges and all.
     const duplicateSelection = () => {
+        const ids = new Set(withDocked(selection, present, dockIx));
         // one event node per workflow — never copy event nodes (duplicating a
         // graph that already has one would create a second)
         const copyable = present.nodes.filter(
-            (n) => selection.has(n.id) && byKey[n.type]?.category !== "events",
+            (n) => ids.has(n.id) && byKey[n.type]?.category !== "events",
         );
         if (!copyable.length) return;
         const idMap = new Map(copyable.map((n) => [n.id, crypto.randomUUID()]));
@@ -1033,7 +1167,9 @@ export default function Designer({
                 to: { ...e.to, nodeId: idMap.get(e.to.nodeId)! },
             }));
         dispatch({ type: "addNodes", nodes, edges });
-        selectNodes(new Set(nodes.map((n) => n.id)));
+        selectNodes(
+            new Set(copyable.filter((n) => !dockIx.hidden.has(n.id)).map((n) => idMap.get(n.id)!)),
+        );
     };
 
     // one window keydown handler; re-attached each render so it always sees
@@ -1068,8 +1204,10 @@ export default function Designer({
                 // no preventDefault: Backspace's history-back default is killed
                 // globally in app/layout.tsx, before hydration. Don't add one back
                 // a selected edge deletes first — before the node fall-through
+                // what is docked only in the deleted agents goes with them
                 if (selectedEdgeId) dispatch({ type: "deleteEdge", id: selectedEdgeId });
-                else if (selection.size) dispatch({ type: "deleteNodes", ids: [...selection] });
+                else if (selection.size)
+                    dispatch({ type: "deleteNodes", ids: withDocked(selection, present, dockIx) });
             } else if (mod && key === "z") {
                 e.preventDefault();
                 dispatch({ type: e.shiftKey ? "redo" : "undo" });
@@ -1078,7 +1216,10 @@ export default function Designer({
                 dispatch({ type: "redo" });
             } else if (mod && key === "a") {
                 e.preventDefault();
-                selectNodes(new Set(present.nodes.map((n) => n.id)));
+                // what is drawn — a docked node travels with its agent anyway
+                selectNodes(
+                    new Set(present.nodes.filter((n) => !dockIx.hidden.has(n.id)).map((n) => n.id)),
+                );
             } else if (mod && key === "d") {
                 e.preventDefault();
                 duplicateSelection();
@@ -1101,16 +1242,17 @@ export default function Designer({
                 // is skipped during a drag (no double-fire clearing the
                 // selection). It only reaches here when no node drag is active.
                 if (cronEdit) closeCron();
-                else if (toolsEdit) closeTools();
-                else if (systemEdit) closeSystem();
                 else if (infoView) setInfoView(null);
                 else if (webhookAnchor) setWebhookAnchor(null);
                 else if (picker) setPicker(null);
                 else if (pendingDrag) {
                     setPendingDrag(null);
                     setPendingPoint(null);
-                } else if (spawn) setSpawn(null);
-                else if (selectedEdgeId) setSelectedEdgeId(null);
+                } else if (spawn) {
+                    setSpawn(null);
+                    setDockHover(null);
+                } else if (selectedEdgeId) setSelectedEdgeId(null);
+                else if (openAgentId) setOpenAgentId(null);
                 else setSelection(new Set());
             }
         };
@@ -1169,15 +1311,21 @@ export default function Designer({
                     modelReasoning={modelReasoning}
                     issuesByNode={issuesByNode}
                     varDrag={varDrag}
+                    dock={dockIx}
+                    dockHover={dockHover}
+                    openAgentId={openAgentId}
                     onPortPointerDown={startEdgeDrag}
                     onOpenPicker={openPicker}
                     onOpenCron={openCron}
                     onOpenWebhook={openWebhook}
-                    onOpenTools={openTools}
                     onOpenInfo={openInfo}
                     onOpenVariable={openVariable}
-                    onOpenSystem={openSystem}
+                    onOpenAgent={toggleAgent}
+                    onCloseAgent={() => setOpenAgentId(null)}
+                    onUndock={undockItem}
+                    onPodDrag={startPodDrag}
                     onVarDrag={handleVarBoxDrag}
+                    onDockDrag={handleDockDrag}
                     agentOpen={agentOpen}
                     onToggleAgent={() => setAgentOpen((o) => !o)}
                 />
@@ -1220,22 +1368,6 @@ export default function Designer({
                 />
             )}
 
-            {toolsEdit &&
-                (() => {
-                    const node = present.nodes.find((n) => n.id === toolsEdit.nodeId);
-                    const entry = node ? byKey[node.type] : undefined;
-                    if (!node || !entry) return null;
-                    return (
-                        <ToolPickerPopover
-                            anchor={toolsEdit.anchor}
-                            entry={entry}
-                            exclude={node.config.exclude ?? ""}
-                            onChange={handleToolsChange}
-                            onClose={closeTools}
-                        />
-                    );
-                })()}
-
             {infoView && (
                 <ChipInfoPopover
                     anchor={infoView.anchor}
@@ -1249,15 +1381,6 @@ export default function Designer({
                     anchor={webhookAnchor}
                     workflowId={workflow.id}
                     onClose={() => setWebhookAnchor(null)}
-                />
-            )}
-
-            {systemEdit && (
-                <SystemPopover
-                    anchor={systemEdit.anchor}
-                    initial={systemEdit.initial}
-                    onChange={handleSystemChange}
-                    onClose={closeSystem}
                 />
             )}
 

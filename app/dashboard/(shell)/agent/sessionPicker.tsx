@@ -58,7 +58,7 @@ export default function SessionPicker({
             (e: unknown) => setErr(e instanceof Error ? e.message : String(e)),
         );
 
-    const name = sessions.find((s) => s.id === current)?.name ?? "chat";
+    const name = sessions.find((s) => s.id === current)?.name ?? "Chat";
 
     return (
         <div ref={rootRef} className={"relative"}>
@@ -112,7 +112,7 @@ export default function SessionPicker({
                             "text-xs transition-colors hover:bg-foreground hover:text-background"
                         }
                     >
-                        + new chat
+                        + New chat
                     </button>
 
                     <div className={"overflow-y-auto"}>
@@ -179,7 +179,7 @@ export default function SessionPicker({
                                     }}
                                     className={"shrink-0 text-gray-400 hover:text-foreground"}
                                 >
-                                    rename
+                                    Rename
                                 </button>
                                 <ConfirmButton
                                     sizeClass={"text-xs"}

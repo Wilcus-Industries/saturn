@@ -178,7 +178,7 @@ export function claimTurn(sessionId: string): () => void {
 // --- sessions ----------------------------------------------------------------
 
 /** One row per message rather than a JSON blob per session: two writers (the
- *  chat and a `saturn-agent` node run) both append, and a read-modify-write of
+ *  chat and an `agent` node's session port) both append, and a read-modify-write of
  *  one blob loses whichever landed first. The tables are db/schema.sql's. */
 export type SessionRow = { id: string; name: string; createdAt: number; updatedAt: number };
 
@@ -373,20 +373,6 @@ export async function renameSession(userId: string, id: string, name: string): P
 export async function deleteSession(userId: string, id: string): Promise<void> {
     if (!UUID_RE.test(id)) return;
     await db.query(`delete from saturn_session where id = $1 and user_id = $2`, [id, userId]);
-}
-
-/**
- * Get-or-create by NAME. The `saturn-agent` node binds this way so placing one
- * costs zero UI: type a name, get a session.
- */
-// ponytail: bound by session NAME — renaming in the chat dropdown orphans the
-// node onto a fresh session of the old name. Upgrade: an id picker popover,
-// same shape as systemPopover.tsx.
-export async function sessionByName(userId: string, name: string): Promise<string> {
-    name = checkName(name.trim());
-    if (!name) throw new Error("session name is required");
-    const { rows } = await db.query(`select id from saturn_session where user_id = $1 and name = $2`, [userId, name]);
-    return rows[0]?.id ?? (await createSession(userId, name)).id;
 }
 
 /**
@@ -650,7 +636,7 @@ function policy(name: string): [boolean | undefined, boolean] {
  * is dropped instead of haunting the tri-state with a tool nothing dispatches.
  */
 export function mergeTools(stored: McpTool[]): McpTool[] {
-    return allSpecs(false).map((s) => {
+    return allSpecs().map((s) => {
         const name = s.toolRef.toolName;
         const [readOnly, defaultEnabled] = policy(name);
         const prev = stored.find((t) => t.name === name);
@@ -699,15 +685,10 @@ export async function toolState(userId: string): Promise<McpTool[]> {
 
 /**
  * The tools this turn may actually reach: every builtin the user left on and
- * whose grant `canCallTool` accepts.
- *
- * `nested` still drops `run_workflow` on top of that — a `saturn-agent` node is
- * already inside a run, and letting that turn start another is the recursion
- * (`runner`'s `nested: true`). That is unrelated to the user's grants, which is
- * why it is a parameter and not a row in `POLICY`. Exported for tests.
+ * whose grant `canCallTool` accepts. Exported for tests.
  */
-export function toolSpecs(state: McpTool[], nested: boolean): ToolSpec[] {
-    return allSpecs(nested).filter((s) =>
+export function toolSpecs(state: McpTool[]): ToolSpec[] {
+    return allSpecs().filter((s) =>
         state.some((t) => t.name === s.toolRef.toolName && t.enabled && canCallTool(t)),
     );
 }
@@ -723,7 +704,7 @@ export function toolSpecs(state: McpTool[], nested: boolean): ToolSpec[] {
  * the hosted server: no `additionalProperties: false`. Harmless — `dispatch`
  * validates its own arguments and an invented key is simply ignored.
  */
-export function allSpecs(nested: boolean): ToolSpec[] {
+export function allSpecs(): ToolSpec[] {
     const id = () => param("id", "string", true, "workflow id (uuid)");
     const graph = () =>
         param(
@@ -732,7 +713,7 @@ export function allSpecs(nested: boolean): ToolSpec[] {
             true,
             "complete workflow graph: { nodes: [{id, type, config}], edges: [{id, from: {nodeId, portId}, to: {nodeId, portId}, kind}] }. Omit node x/y — Saturn places them. See get_docs and get_catalog.",
         );
-    const specs = [
+    return [
         spec(TOOL_ENTRY, "list_workflows",
             "List the user's workflows: id, name, emoji, description, active flag and last run time. The schedule lives inside the graph (a 'schedule' event node) — fetch it with get_workflow.",
             []),
@@ -786,21 +767,14 @@ export function allSpecs(nested: boolean): ToolSpec[] {
                 param("tool", "string", true, "tool name, exactly as list_registry spells it"),
                 param("arguments", "object", false, "the tool's own arguments object (default {})"),
             ]),
-    ];
-    if (!nested) {
-        // `rename_chat` is dropped when nested for its own reason, not the
-        // recursion one: a `saturn-agent` node's session is bound by NAME
-        // (`runner`'s `sessionByName`), so a turn that renames it orphans the
-        // node onto a fresh empty chat on every run after this one.
-        specs.push(spec(TOOL_ENTRY, "rename_chat",
+        spec(TOOL_ENTRY, "rename_chat",
             `Rename the chat this turn is running in. Max ${MAX_SESSION_NAME} characters, and it must not collide with another chat's name. A new chat is given its title automatically from its first message, and any other name is one the user chose — so call this only when the user asks for the chat to be renamed.`,
-            [param("name", "string", true, "the new chat name")]));
-        specs.push(spec(TOOL_ENTRY, "run_workflow",
+            [param("name", "string", true, "the new chat name")]),
+        spec(TOOL_ENTRY, "run_workflow",
             "Execute a workflow now, exactly like a scheduled run (real MCP tool calls, real model calls, real messages sent) and return the console log. Fires every event node in the graph with a sample payload. Recorded in the run history with trigger 'manual'.",
-            [id()]));
-    }
-    specs.push(...memoryToolSpecs(MEMORY_ID));
-    return specs;
+            [id()]),
+        ...memoryToolSpecs(MEMORY_ID),
+    ];
 }
 
 /**
@@ -1067,8 +1041,6 @@ export type TurnRequest = {
     text: string;
     /** client hint: the workflow open in the designer right now */
     workflowId: string | null;
-    /** this turn was started by a `saturn-agent` node inside a workflow run */
-    nested: boolean;
 };
 
 /**
@@ -1078,7 +1050,7 @@ export type TurnRequest = {
  * `emit` takes the frame shape unchanged from the hosted NDJSON stream —
  * `("r"|"c"|"e"|"ts"|"te"|"g", payload)` — because the client's `apply()` is
  * recovered verbatim and has to keep parsing it. The caller wraps each frame as
- * `saturn-delta {sessionId, t, d}` (see `sendTurn`, and runner's saturn effect).
+ * `saturn-delta {sessionId, t, d}` (see `sendTurn`).
  *
  * Both the user message and the assistant reply are appended to
  * `saturn_message`, including on the error path: a turn that failed halfway
@@ -1106,10 +1078,8 @@ export async function runTurn(
     await compact(userId, req.sessionId, cred).catch(() => {});
     const wire = await transcript(userId, req.sessionId);
     const name = await sessionName(userId, req.sessionId);
-    // never nested: a `saturn-agent` node's session is bound by NAME, the same
-    // reason `rename_chat` is dropped there. Not awaited, and a failure is
-    // dropped — see `titleSession`
-    if (!req.nested && DEFAULT_NAME.test(name)) {
+    // Not awaited, and a failure is dropped — see `titleSession`
+    if (DEFAULT_NAME.test(name)) {
         void titleSession(userId, req.sessionId, name, cred).catch(() => {});
     }
     // `system` and `defs` are built once per turn and never change between
@@ -1117,13 +1087,8 @@ export async function runTurn(
     const system = systemPrompt(req, name);
     // ONE read of the user's grants for the whole turn. `toolSpecs` decides what
     // is offered and `dispatch` re-checks what is called, both against this list.
-    let state = await toolState(userId);
-    if (req.nested) {
-        // both nested drops have to reach `dispatch` too, not just the offered
-        // specs: the model can name a tool it was never offered.
-        state = state.filter((t) => t.name !== "run_workflow" && t.name !== "rename_chat");
-    }
-    const defs = buildToolDefs(toolSpecs(state, req.nested)).defs;
+    const state = await toolState(userId);
+    const defs = buildToolDefs(toolSpecs(state)).defs;
 
     const parts: Part[] = [];
     let fullText = "";
@@ -1224,7 +1189,7 @@ export async function runTurn(
  * composer was blocked client-side by `streaming`): a web user can have two tabs
  * or two devices on one chat, and only the server can tell they collide.
  */
-export async function sendTurn(userId: string, req: Omit<TurnRequest, "nested">): Promise<void> {
+export async function sendTurn(userId: string, req: TurnRequest): Promise<void> {
     if (!(await owns(userId, req.sessionId))) throw new Error("Not found");
     const sessionId = req.sessionId;
     const release = claimTurn(sessionId);
@@ -1234,7 +1199,7 @@ export async function sendTurn(userId: string, req: Omit<TurnRequest, "nested">)
     const frame = (t: string, d: string) => busEmit(userId, "saturn-delta", { sessionId, t, d });
     // the echo for every other tab or device on this chat; the sending tab skips it
     frame("u", req.text);
-    void runTurn(userId, { ...req, nested: false }, frame, signal)
+    void runTurn(userId, req, frame, signal)
         .catch((e) => frame("e", errMsg(e)))
         .finally(() => {
             // always, on every path: the composer clears `streaming` on nothing else
@@ -1274,17 +1239,10 @@ export function parseArgs(raw: string): Record<string, unknown> | null {
 /** Exported for tests. */
 export function systemPrompt(req: TurnRequest, name: string): string {
     let system = saturnSystem();
-    // Only when the tool is actually offered — a nested turn is told nothing
-    // about a name it cannot change (`allSpecs`).
-    if (!req.nested) {
-        system += `\nThis chat is called "${name}". A chat still on a default "chat N" is given a title automatically from its first message, so do not name it yourself: call rename_chat only when the user asks for the chat to be renamed.`;
-    }
+    system += `\nThis chat is called "${name}". A chat still on a default "chat N" is given a title automatically from its first message, so do not name it yourself: call rename_chat only when the user asks for the chat to be renamed.`;
     // a uuid or nothing: it is interpolated into the prompt
     if (req.workflowId !== null && UUID_RE.test(req.workflowId)) {
         system += `\nThe user has workflow ${req.workflowId} open in the designer right now — a save_graph on that id appears on their canvas immediately.`;
-    }
-    if (req.nested) {
-        system += "\nThis turn was started by a saturn-agent node inside a workflow run, not by the user typing.";
     }
     return system;
 }

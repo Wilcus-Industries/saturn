@@ -10,7 +10,6 @@ import {
 } from "react";
 import {
     type CatalogEntry,
-    type ConfigField,
     entryStyles,
     MODEL_PRESET,
     type PortKind,
@@ -28,14 +27,7 @@ import EntryIcon from "./entryIcon";
 import IssueDot from "./issueDot";
 import NodeFrame from "./nodeFrame";
 import {
-    AGENT_BODY_H,
-    AGENT_CONFIG_H,
-    AGENT_HEADER_H,
-    AGENT_LABEL_H,
-    AGENT_LEFT_GUTTER,
-    AGENT_PORT_H,
-    AGENT_PORT_SLOT,
-    AGENT_RIGHT_GUTTER,
+    AGENT_S,
     EVENT_H,
     EVENT_LABEL_W,
     EVENT_W,
@@ -55,6 +47,7 @@ import {
     MODEL_D,
     nodeHeight,
     nodeWidth,
+    portGeometry,
     unpairedInputs,
 } from "./geometry";
 import type { GraphAction } from "./graphReducer";
@@ -96,16 +89,9 @@ export type OpenWebhookHandler = (
     nodeId: string,
 ) => void;
 
-// an mcp server chip opens the tool picker popover when clicked (press with
-// no drag); the anchor is the node's client-space bottom-left corner, like cron
-export type OpenToolsHandler = (
-    anchor: { x: number; y: number },
-    nodeId: string,
-) => void;
-
-// a skill/memory grant chip opens a read-only info popover when clicked (press
-// with no drag); the anchor is the node's client-space bottom-left corner, like
-// the tool picker
+// a loose grant chip (mcp included) opens a read-only info popover when clicked
+// (press with no drag); the anchor is the node's client-space bottom-left
+// corner, like cron
 export type OpenInfoHandler = (
     anchor: { x: number; y: number },
     nodeId: string,
@@ -126,13 +112,14 @@ export type OnVarDragHandler = (
     } | null,
 ) => void;
 
-// an agent node's "system" button opens the system-prompt popover when clicked;
-// the anchor is the button's client-space bottom-left corner, like the cron
-// popover opener
-export type OpenSystemHandler = (
-    anchor: { x: number; y: number },
-    nodeId: string,
-) => void;
+// a chip or model dragged on its own reports each move (no `before`) so the
+// designer can glow the agent under it, then its release (`before` = the
+// pre-drag graph): the designer docks it there and returns true, or returns
+// false and the drag ends as usual. null clears the glow. The same channel
+// shape as onVarDrag.
+export type DockDragHandler = (
+    p: { nodeId: string; x: number; y: number; before?: WorkflowGraph } | null,
+) => boolean;
 
 // renders to the geometry.ts metrics exactly: the generic rect's width comes
 // from nodeWidth() (content-sized rectWidth, floored at NODE_W 176), the header
@@ -156,6 +143,7 @@ type DragState = {
     lastX: number;
     lastY: number;
     active: boolean;
+    shift: boolean; // the press was a shift-press: an agent click only selects
 };
 
 // memoized: during a drag only the moved nodes get new `node` objects, so
@@ -173,8 +161,8 @@ export default memo(function Node({
     dispatch,
     zoom,
     overriddenIds,
-    outputOptions,
-    reasoningOptions,
+    dockSummary,
+    dockHover,
     outAnchor,
     connectable,
     varHint,
@@ -183,11 +171,11 @@ export default memo(function Node({
     onOpenPicker,
     onOpenCron,
     onOpenWebhook,
-    onOpenTools,
     onOpenInfo,
     onOpenVariable,
-    onOpenSystem,
+    onOpenAgent,
     onVarDrag,
+    onDockDrag,
 }: {
     node: WorkflowNode;
     entry: CatalogEntry;
@@ -203,14 +191,14 @@ export default memo(function Node({
     // comma-joined config field ids currently overridden by a connected
     // port (computed by the canvas so this memo prop is a comparable string)
     overriddenIds: string;
-    // comma-joined options for a dynamicOptions select (the agent output
-    // field) — "" means the resolved model's modalities are unknown, so
-    // nothing is selectable. Same canvas-computed-string pattern as above.
-    outputOptions: string;
-    // comma-joined options for the agent's reasoning dynamicOptions select —
-    // "" means the resolved model's reasoning capability is unknown (locked).
-    reasoningOptions: string;
-    // "lx,ly" local offset of a chip/model node's rotated output port (empty
+    // agent nodes only ("" otherwise): what is docked in it, as
+    // JSON {model: slug|null, modelWired, chips: [nodeType…]} — built by the
+    // canvas from dock.ts so this memo prop stays a comparable string.
+    // modelWired = a non-docked edge feeds "model" (old graphs): show that port.
+    dockSummary: string;
+    // agent nodes only: a compatible chip/model is being dragged over it
+    dockHover: boolean;
+    // "lx,ly" local offset of a model/literal/variable node's rotated output port (empty
     // for every other node) — computed by the canvas from geometry so it
     // matches the edge anchor and Node's memo can compare it as a string
     outAnchor: string;
@@ -241,11 +229,13 @@ export default memo(function Node({
     onOpenPicker?: OpenPickerHandler;
     onOpenCron?: OpenCronHandler;
     onOpenWebhook?: OpenWebhookHandler;
-    onOpenTools?: OpenToolsHandler;
     onOpenInfo?: OpenInfoHandler;
     onOpenVariable?: OpenVariableHandler;
-    onOpenSystem?: OpenSystemHandler;
+    // an agent click (press with no drag, no shift) opens its pod, or closes it
+    // when it is the one open
+    onOpenAgent?: (nodeId: string) => void;
     onVarDrag?: OnVarDragHandler;
+    onDockDrag?: DockDragHandler;
 }) {
     const styles = entryStyles(entry);
     // honest highlighting: a drag is active whenever `connectable` is non-empty;
@@ -317,6 +307,7 @@ export default memo(function Node({
             dragRef.current = null;
             removeDragEscape();
             onVarDrag?.(null); // clear any variable-drop highlight (no-op otherwise)
+            onDockDrag?.(null); // and any agent glow
             if (drag?.active) dispatch({ type: "cancelDrag", before: drag.before });
         };
         dragEscapeRef.current = onEscape;
@@ -329,6 +320,7 @@ export default memo(function Node({
             lastX: e.clientX,
             lastY: e.clientY,
             active: false,
+            shift: e.shiftKey,
         };
     };
 
@@ -356,6 +348,30 @@ export default memo(function Node({
         dragRef.current = null;
         if (!drag?.active) return;
         dispatch({ type: "commitDrag", before: drag.before });
+    };
+
+    // a chip or model dragged on its own reports each move, so the agent under
+    // it glows when it would take it (see DockDragHandler)
+    const dockMove = (e: ReactPointerEvent<HTMLDivElement>) => {
+        onPointerMove(e);
+        const drag = dragRef.current;
+        if (drag?.active && drag.ids.length === 1)
+            onDockDrag?.({ nodeId: node.id, x: e.clientX, y: e.clientY });
+    };
+    // ...and offers its release: true when the designer docked it, which also
+    // restored the pre-drag positions — nothing left for endDrag to commit
+    const dockDrop = (e: ReactPointerEvent<HTMLDivElement>) => {
+        const drag = dragRef.current;
+        if (!drag?.active || drag.ids.length !== 1) return false;
+        if (!onDockDrag?.({ nodeId: node.id, x: e.clientX, y: e.clientY, before: drag.before }))
+            return false;
+        removeDragEscape();
+        dragRef.current = null;
+        return true;
+    };
+    const dockCancel = () => {
+        onDockDrag?.(null);
+        endDrag();
     };
 
     // config edits are transient (setConfig) and coalesce into one undo step:
@@ -386,6 +402,7 @@ export default memo(function Node({
         return (
         <button
             type={"button"}
+            title={spec.label}
             data-port={"true"}
             data-node-id={node.id}
             data-port-id={spec.id}
@@ -438,8 +455,8 @@ export default memo(function Node({
     };
 
     // the single value-output marker for the non-rectangular shapes
-    // (model/chip/literal/variable): the branch's right-edge default unless a
-    // rotated chip/model supplied parsedOutAnchor. The event branch's
+    // (model/literal/variable — chips have none, they only dock): the branch's
+    // right-edge default unless the canvas supplied a rotated parsedOutAnchor. The event branch's
     // multi-anchor at() differs and stays separate.
     const outMarker = (out: PortSpec | undefined, fx: number, fy: number) => {
         if (!out) return null;
@@ -459,6 +476,7 @@ export default memo(function Node({
     // right-edge midpoint per geometry.ts. Nodes spawned from a per-model
     // toolbox chip carry config.preset = MODEL_PRESET and show a read-only
     // name; without it (blank chip, legacy graphs) the slug stays editable.
+    // Dragged alone onto an agent, it docks (dockMove/dockDrop).
     if (isModelEntry(entry)) {
         const output = entry.outputs[0];
         const readOnly = node.config.preset === MODEL_PRESET;
@@ -476,9 +494,11 @@ export default memo(function Node({
                 width={MODEL_D}
                 selected={selected}
                 onPointerDown={onPointerDown}
-                onPointerMove={onPointerMove}
-                onPointerUp={endDrag}
-                onPointerCancel={endDrag}
+                onPointerMove={dockMove}
+                onPointerUp={(e) => {
+                    if (!dockDrop(e)) endDrag();
+                }}
+                onPointerCancel={dockCancel}
             >
                 <IssueDot level={issueLevel} />
                 <div
@@ -541,13 +561,13 @@ export default memo(function Node({
         const flowOut = entry.outputs.find((p) => p.kind === "flow");
         // a schedule event carries a cron config field, authored via the cron
         // popover (not an inline field); the label strip shows its humanized
-        // schedule so the node reads "daily at 09:00" under the clock
+        // schedule so the node reads "Daily at 09:00" under the clock
         const hasCron = entry.config?.some((f) => f.id === "cron");
         const cron = (node.config.cron ?? "").trim();
         const labelText = hasCron
             ? cron
                 ? describeCron(cron)
-                : "not scheduled"
+                : "Not scheduled"
             : entry.label;
         // a click opens the cron popover for a schedule; otherwise the node
         // just drags
@@ -647,24 +667,21 @@ export default memo(function Node({
 
     // mcp/skill/memory/chat grant chips render as a rounded square (60px mcp,
     // 48px the rest — chipSize, h-6 label strip = CHIP_LABEL_H) with the server
-    // favicon / emoji centered and a single value output on the
-    // right-edge midpoint per geometry.ts, mirroring the model circle branch.
+    // favicon / emoji centered. No port marker: a chip grants only by being
+    // docked in an agent (dock.ts), so a loose one is dragged onto an agent.
     // Border is the category color via entryStyles — purple mcp / green skill /
     // fuchsia memory / indigo chat.
     if (isChipEntry(entry)) {
-        const output = entry.outputs[0];
         const mcp = isMcpChipEntry(entry);
         const size = chipSize(entry);
 
-        // a press that stayed under the drag threshold is a click: an mcp
-        // server chip opens the tool-picker popover, a skill/memory chip opens
-        // a read-only info popover (both anchored at the chip's bottom-left)
+        // a drop on an agent docks it; a press that stayed under the drag
+        // threshold is a click and opens the read-only info popover, anchored
+        // at the chip's bottom-left
         const chipEndDrag = (e: ReactPointerEvent<HTMLDivElement>) => {
-            if (!clickedNotDragged()) return;
+            if (dockDrop(e) || !clickedNotDragged()) return;
             const r = e.currentTarget.getBoundingClientRect();
-            const anchor = { x: r.left, y: r.bottom + 4 };
-            if (mcp) onOpenTools?.(anchor, node.id);
-            else onOpenInfo?.(anchor, node.id);
+            onOpenInfo?.({ x: r.left, y: r.bottom + 4 }, node.id);
         };
 
         return (
@@ -677,15 +694,15 @@ export default memo(function Node({
                 width={size}
                 selected={selected}
                 onPointerDown={onPointerDown}
-                onPointerMove={onPointerMove}
+                onPointerMove={dockMove}
                 onPointerUp={chipEndDrag}
-                onPointerCancel={endDrag}
+                onPointerCancel={dockCancel}
             >
                 <IssueDot level={issueLevel} />
                 <div
                     style={{ width: size, height: size }}
                     // category frame via entryStyles; every chip is clickable
-                    // (tool picker / info), so all get the pointer + hover cue
+                    // (info popover), so all get the pointer + hover cue
                     className={`relative flex cursor-pointer items-center justify-center rounded-xl border-2 ${styles.border} bg-background ${styles.headerBg} hover:brightness-110`}
                 >
                     {mcp ? (
@@ -694,9 +711,6 @@ export default memo(function Node({
                         <span className={"text-2xl leading-none"}>{entry.emoji}</span>
                     )}
                 </div>
-                {/* port on the borderless outer box — see the model branch.
-                    Chips carry border-2, so nesting it would skew 2px */}
-                {outMarker(output, size, size / 2)}
                 <div className={"flex h-6 items-center justify-center"}>
                     <NodeLabel title={entry.label}>{entry.label}</NodeLabel>
                 </div>
@@ -775,7 +789,7 @@ export default memo(function Node({
                             value={value}
                             wrap={"off"}
                             maxLength={4000}
-                            placeholder={"value"}
+                            placeholder={"Value"}
                             onPointerDown={fieldPointerDown}
                             onFocus={onConfigFocus}
                             onBlur={onConfigBlur}
@@ -884,72 +898,44 @@ export default memo(function Node({
         );
     }
 
-    // agent nodes render horizontally: a header, the output + reasoning
-    // dropdowns in a row, the value inputs laid along the BOTTOM edge (name
-    // centered above each marker), the flow "in" on the LEFT edge, and the
-    // outputs "out"/"result" stacked on the RIGHT edge (geometry.ts
-    // isAgentEntry — the side ports are absolutely positioned to match).
+    // agent nodes render as a fixed square (AGENT_S, h-6 label strip below).
+    // Its model and grant chips are docked inside it (dock.ts) and edited in
+    // the agent pod (agentPod.tsx); the square only summarises them — the
+    // model's logo centred (the entry's own icon when there is none) over a
+    // strip of at most five chip icons, the last one "+n" when more. Ports:
+    // flow "in", "out", "prompt" and "result" always; "system" only while its
+    // port is wired (overriddenIds) and "model" only while a non-docked edge
+    // feeds it (old graphs). Each marker sits on its portGeometry anchor, read
+    // with the node at the origin, so it cannot drift from the edge's.
     if (isAgentEntry(entry)) {
-        const bottomPorts = entry.inputs.filter((p) => p.kind !== "flow");
-        const flowInput = entry.inputs.find((p) => p.kind === "flow");
-        const width = nodeWidth(entry);
-        // a config field whose port is connected dims + locks (same as the
-        // generic branch) — only "system" declares an overriddenBy port here
+        const summary: { model: string | null; modelWired: boolean; chips: string[] } =
+            dockSummary ? JSON.parse(dockSummary) : { model: null, modelWired: false, chips: [] };
         const overriddenSet = new Set(overriddenIds ? overriddenIds.split(",") : []);
-
-        // one config control in the dropdown row. output/reasoning render as
-        // ConfigControl selects (shared with the generic branch); "system" is a
-        // compact button showing its set-state that opens the system-prompt
-        // popover (config.system is long text, edited off-node like cron).
-        const renderConfig = (field: ConfigField) => {
-            const overridden = overriddenSet.has(field.id);
-            if (field.id === "system") {
-                const set = (node.config.system ?? "").trim().length > 0;
-                return (
-                    <label key={field.id} className={"flex min-w-0 flex-1 flex-col gap-0.5"}>
-                        <span className={"truncate text-[9px] text-gray-400"}>{field.label}</span>
-                        <button
-                            type={"button"}
-                            disabled={overridden}
-                            title={
-                                overridden
-                                    ? "set by connected edge"
-                                    : set
-                                      ? "edit the system prompt"
-                                      : "set a system prompt"
-                            }
-                            onPointerDown={(e) => e.stopPropagation()}
-                            onClick={(e) => {
-                                const r = e.currentTarget.getBoundingClientRect();
-                                onOpenSystem?.({ x: r.left, y: r.bottom + 4 }, node.id);
-                            }}
-                            className={`w-full min-w-0 border border-foreground/15 bg-background px-1 py-0.5 text-left font-mono text-[10px] ${
-                                overridden ? "opacity-40" : "hover:border-foreground/40"
-                            }`}
-                        >
-                            {set ? "set" : "—"}
-                        </button>
-                    </label>
-                );
-            }
+        const inputs = entry.inputs.filter(
+            (p) =>
+                p.kind === "flow" ||
+                p.id === "prompt" ||
+                (p.id === "system" && overriddenSet.has("system")) ||
+                (p.id === "model" && summary.modelWired),
+        );
+        const chips = summary.chips.length > 5 ? summary.chips.slice(0, 4) : summary.chips;
+        const at = (spec: PortSpec, dir: "in" | "out") => {
+            const p = portGeometry({ ...node, x: 0, y: 0 }, entry, spec.id);
             return (
-                <label key={field.id} className={"flex min-w-0 flex-1 flex-col gap-0.5"}>
-                    <span className={"truncate text-[9px] text-gray-400"}>{field.label}</span>
-                    <ConfigControl
-                        field={field}
-                        value={node.config[field.id] ?? ""}
-                        disabled={overridden}
-                        disabledTitle={overridden ? "set by connected edge" : undefined}
-                        dynStr={field.id === "reasoning" ? reasoningOptions : outputOptions}
-                        fontClass={"text-[10px]"}
-                        onChange={(value) =>
-                            dispatch({ type: "setConfig", nodeId: node.id, field: field.id, value })
-                        }
-                        onFocus={onConfigFocus}
-                        onBlur={onConfigBlur}
-                    />
-                </label>
+                <span
+                    key={`${dir}:${spec.id}`}
+                    className={"absolute flex"}
+                    style={{ left: p.x, top: p.y, transform: "translate(-50%, -50%)" }}
+                >
+                    {port(spec, dir, "")}
+                </span>
             );
+        };
+        // a press that stayed under the drag threshold opens the pod (or
+        // closes it, when it is this agent's); a shift-press only selects
+        const agentEndDrag = () => {
+            const shift = dragRef.current?.shift;
+            if (clickedNotDragged() && !shift) onOpenAgent?.(node.id);
         };
 
         return (
@@ -957,94 +943,55 @@ export default memo(function Node({
                 nodeId={node.id}
                 x={node.x}
                 y={node.y}
-                width={width}
+                width={AGENT_S}
                 selected={selected}
-                className={`absolute bg-background font-mono text-xs`}
                 onPointerDown={onPointerDown}
                 onPointerMove={onPointerMove}
-                onPointerUp={endDrag}
+                onPointerUp={agentEndDrag}
                 onPointerCancel={endDrag}
             >
                 <IssueDot level={issueLevel} />
-                <NodeFrame accent={styles.edge} />
-
                 <div
-                    style={{ height: AGENT_HEADER_H }}
-                    className={`flex cursor-grab items-center gap-1 px-2 ${styles.headerBg}`}
-                >
-                    <EntryIcon entry={entry} />
-                    <span className={"truncate"}>{entry.label}</span>
-                </div>
-
-                <div
+                    // a toolbox / canvas / pod drag resolves its drop target here
+                    data-dock={node.id}
                     style={{
-                        height: AGENT_CONFIG_H,
-                        paddingLeft: AGENT_LEFT_GUTTER,
-                        paddingRight: AGENT_RIGHT_GUTTER,
+                        width: AGENT_S,
+                        height: AGENT_S,
+                        // the drop glow: a shadow, never a border (geometry)
+                        boxShadow: dockHover
+                            ? `0 0 0 2px ${styles.edge}, 0 0 18px ${styles.edge}`
+                            : undefined,
                     }}
-                    className={"flex items-center gap-1.5"}
+                    className={`relative flex cursor-pointer items-center justify-center bg-background ${styles.headerBg} motion-safe:transition-shadow`}
                 >
-                    {(entry.config ?? []).map(renderConfig)}
-                </div>
-
-                <div className={"flex"} style={{ height: AGENT_LABEL_H + AGENT_PORT_H }}>
-                    {bottomPorts.map((spec) => (
-                        <div
-                            key={spec.id}
-                            style={{ width: AGENT_PORT_SLOT }}
-                            className={"relative flex justify-center"}
-                        >
-                            <span
-                                style={{ height: AGENT_LABEL_H }}
-                                className={
-                                    "w-full truncate px-0.5 text-center text-[9px] leading-4 text-gray-400"
-                                }
-                            >
-                                {spec.label}
-                            </span>
-                            <span
-                                className={
-                                    "absolute bottom-0 left-1/2 flex -translate-x-1/2 translate-y-1/2"
-                                }
-                            >
-                                {port(spec, "in", "")}
-                            </span>
-                        </div>
-                    ))}
-                </div>
-
-                {/* flow "in" on the left edge, centered on the body band */}
-                {flowInput && (
-                    <span
-                        className={"absolute flex"}
-                        style={{
-                            left: 0,
-                            top: AGENT_HEADER_H + AGENT_BODY_H / 2,
-                            transform: "translate(-50%, -50%)",
-                        }}
-                    >
-                        {port(flowInput, "in", "")}
-                    </span>
-                )}
-
-                {/* outputs stacked on the right edge of the body, matching geometry.ts */}
-                {entry.outputs.map((spec, i) => {
-                    const y = AGENT_HEADER_H + (AGENT_BODY_H * (i + 1)) / (entry.outputs.length + 1);
-                    return (
-                        <span
-                            key={spec.id}
-                            className={"absolute flex items-center"}
-                            style={{ right: 0, top: y, transform: "translateY(-50%)" }}
-                        >
-                            {!isGenericLabel(spec.label) && (
-                                <span className={"mr-1 text-[9px] leading-none text-gray-400"}>
-                                    {spec.label}
+                    <NodeFrame accent={styles.edge} />
+                    {summary.model ? (
+                        <span className={"flex h-8 w-8 overflow-hidden rounded-full"}>
+                            <ModelLogo slug={summary.model} name={summary.model} size={32} />
+                        </span>
+                    ) : (
+                        <span className={"text-2xl leading-none"}>
+                            <EntryIcon entry={entry} />
+                        </span>
+                    )}
+                    {chips.length > 0 && (
+                        <span className={"absolute inset-x-0 bottom-1.5 flex h-4 items-center justify-center"}>
+                            {chips.map((type, i) =>
+                                byKey[type] ? <EntryIcon key={i} entry={byKey[type]} /> : null,
+                            )}
+                            {chips.length < summary.chips.length && (
+                                <span className={"pl-0.5 text-[9px] leading-none text-gray-400"}>
+                                    +{summary.chips.length - chips.length}
                                 </span>
                             )}
-                            <span className={"flex translate-x-1/2"}>{port(spec, "out", "")}</span>
                         </span>
-                    );
-                })}
+                    )}
+                </div>
+                {inputs.map((spec) => at(spec, "in"))}
+                {entry.outputs.map((spec) => at(spec, "out"))}
+                <div className={"flex h-6 items-center justify-center"}>
+                    <NodeLabel title={entry.label}>{entry.label}</NodeLabel>
+                </div>
             </BlockShell>
         );
     }
@@ -1212,7 +1159,7 @@ export default memo(function Node({
             {entry.category === "events" && !entry.missing && <EntryBadge />}
             <div
                 style={{ height: HEADER_H }}
-                title={isWebhook ? "click for the webhook url" : undefined}
+                title={isWebhook ? "Click for the webhook URL" : undefined}
                 className={`flex ${isWebhook ? "cursor-pointer" : "cursor-grab"} items-center gap-1 px-2 ${styles.headerBg}`}
             >
                 <EntryIcon entry={entry} />
@@ -1311,13 +1258,13 @@ export default memo(function Node({
                                     ? `${varStyles.border} ${varStyles.text}`
                                     : "border-foreground/25 text-gray-400"
                             } ${varHighlight}`}
-                            title={varEntry?.label ?? "deleted variable"}
+                            title={varEntry?.label ?? "Deleted variable"}
                         >
                             <span aria-hidden>{"⚿"}</span>
-                            <span className={"truncate"}>{varEntry?.label ?? "(deleted)"}</span>
+                            <span className={"truncate"}>{varEntry?.label ?? "(Deleted)"}</span>
                             <button
                                 type={"button"}
-                                aria-label={"clear variable"}
+                                aria-label={"Clear variable"}
                                 onPointerDown={(e) => e.stopPropagation()}
                                 onClick={() =>
                                     dispatch({
@@ -1340,7 +1287,7 @@ export default memo(function Node({
                                 field={field}
                                 value={node.config[field.id] ?? ""}
                                 disabled={overridden}
-                                disabledTitle={overridden ? "set by connected edge" : undefined}
+                                disabledTitle={overridden ? "Set by connected edge" : undefined}
                                 dynStr={""}
                                 fontClass={"text-xs"}
                                 highlight={varHighlight}
@@ -1358,7 +1305,7 @@ export default memo(function Node({
                             {field.picker === "json-path" && onOpenPicker && (
                                 <button
                                     type={"button"}
-                                    aria-label={"pick from sample"}
+                                    aria-label={"Pick from sample"}
                                     onPointerDown={(e) => e.stopPropagation()}
                                     onClick={(e) => {
                                         const r = e.currentTarget.getBoundingClientRect();

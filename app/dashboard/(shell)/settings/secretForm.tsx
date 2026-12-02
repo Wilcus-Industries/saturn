@@ -49,7 +49,7 @@ export default function SecretForm({
                 name={"value"}
                 type={"password"}
                 autoComplete={"off"}
-                placeholder={isSet ? "•••• set — leave blank to keep" : placeholder}
+                placeholder={isSet ? "•••• Set — leave blank to keep" : placeholder}
             />
 
             {error && <p className={"font-mono text-xs text-red-400"}>{error}</p>}
@@ -58,7 +58,7 @@ export default function SecretForm({
                 {isSet && (
                     <label className={"flex items-center gap-2 font-mono text-xs text-gray-400"}>
                         <input type={"checkbox"} name={"clear"} />
-                        clear stored value
+                        Clear stored value
                     </label>
                 )}
                 <ActionButton
@@ -66,7 +66,7 @@ export default function SecretForm({
                         font-mono text-sm transition-colors duration-200
                         hover:bg-foreground hover:text-background`}
                 >
-                    save →
+                    Save →
                 </ActionButton>
             </div>
         </form>

@@ -25,21 +25,19 @@ node type.
 
 ### Categories and shapes
 
-Twelve categories (`events`, `logic`, `data`, `mcp`, `skill`, `memory`,
-`session`, `variable`, `saturn`, `gateway`, `model`, `integration`), each with a
-color in `CATEGORY_STYLES`. Eleven are a fixed Tailwind hue; `gateway` — the
-`saturn-agent` node, alone in its category — paints from the theme's `foreground`
-token instead, so it reads black on the light canvas and near-white on the dark
-one. A literal black would vanish against `--background: #0a0a0a`.
+Eleven categories (`events`, `logic`, `data`, `mcp`, `skill`, `memory`,
+`session`, `variable`, `saturn`, `model`, `integration`), each with a fixed
+Tailwind hue in `CATEGORY_STYLES`.
 
-Four shapes are not rectangles:
+Five shapes are not rectangles:
 
 | shape | who | geometry.ts |
 |---|---|---|
 | circle | `events` nodes whose only port is the flow `out` (`schedule`, `run`, legacy `start`), `model` | `isEventEntry`, `isModelEntry` |
 | bare value box | `string`, `number`, variable chips | `isLiteralEntry` |
-| rounded square | grant chips — mcp (60px, favicon), skill/memory/chat (48px, emoji) | `isChipEntry`, `chipSize` |
+| rounded square | grant chips — mcp (60px, favicon), skill/memory/chat (48px, emoji); no port marker, they only dock | `isChipEntry`, `chipSize` |
 | rounded square | `if` | `isIfEntry` |
+| square | `agent` (84px) — holds its docked model and chips | `isAgentEntry`, `AGENT_S` |
 
 Platform event nodes carry a `payload` output (and most have config inputs), so
 they render as ordinary rectangles despite being in the `events` category — but
@@ -78,7 +76,9 @@ failing.
   so a chip cannot feed an ordinary value input.
 
 `chipKind(entry)` is the shared derivation, exported so the designer's
-invalid-drop toast can name the mismatch without re-deriving the rules.
+invalid-drop toast can name the mismatch without re-deriving the rules. In the
+designer a chip reaches an `accepts` port only by being docked into the agent
+(`docs/designer.md`, Docking) — the edge it makes is the same.
 
 ## `validate_graph`
 
@@ -123,23 +123,30 @@ Cyan, toolbox section "agents". An LLM loop, fully **port-driven**:
 
 | port | kind | notes |
 |---|---|---|
-| `prompt`, `system`, `model` | value in | usually fed by string/model nodes |
+| `prompt`, `system`, `model` | value in | `prompt` usually from a string node; `model` from a docked model node |
 | `tools` | value in, multi, accepts `tool` | mcp chip outputs |
 | `skills` | value in, multi, accepts `skill` | skill chip outputs |
 | `memory` | value in, **single**, accepts `memory` | one store per agent; a second edge replaces the first |
 | `session` | value in, **single**, accepts `session` | one chat per agent; makes the conversation persist across runs |
 | `result` | value out | final text, or a `data:image/…` URL when `output=image` |
 
+On the canvas it is a square: its model and chips are **docked** in it and
+edited in its pod (`docs/designer.md`, Docking), but the graph is the same —
+each is a node plus an edge into the port above. The square shows `in`, `out`,
+`prompt` and `result`; `system` and `model` appear only while an old graph wires
+them from something not docked. So a new graph can no longer wire `system` or
+`model` from an upstream value — only `prompt`. Old graphs keep working and show
+the port.
+
 Grants resolve **statically from the source node's type** — chips are never
 evaluated as values. `config.system` is the fallback when the `system` port is
-unwired (authored via the system-prompt popover), and `config.model` likewise for
+unwired (authored in the agent pod), and `config.model` likewise for
 `model`. Old JSON config grants (`config.tools`/`config.skills`) no longer apply.
 
 Two config selects are gated on the resolved model: `output` (the model's output
 modalities) and `reasoning` (`off`/`low`/`medium`/`high` for a capable model,
-`off` only for a known non-reasoning one, locked for an unknown slug). The canvas
-resolves the slug once and passes both option sets as comma-joined strings, the
-same memo-safe pattern as `overriddenIds`.
+`off` only for a known non-reasoning one, locked for an unknown slug). They live
+in the pod, and the canvas resolves both option sets for the open agent only.
 
 `reasoning` threads through as a raw string; `openrouter.toReasoningParam`
 allowlists it against `REASONING_MODES` and maps it to OpenRouter's `reasoning`
@@ -260,102 +267,6 @@ Failures degrade rather than abort: an unreadable chat warns and starts fresh, a
 failed append warns and the run keeps its result. An `output=image` result is
 recorded as its `describeImage` line — a data URL in a transcript is megabytes
 the next run would re-send.
-
-### The `saturn-agent` node
-
-The `agent` node's shape in its own black `gateway` category, but it **is** Saturn
-Agent: Saturn's own system prompt, its builtin tools (17, less the two
-`nested` drops below) and its one memory store. No
-`system` port and no grant ports beyond the chat it runs in — that is the point. A
-custom prompt would make it an `agent` node with extra steps.
-
-Like the `agent` node it is **port-driven**; there is no literal input for either
-binding.
-
-| port / field | notes |
-|---|---|
-| `in` / `out` | flow, left and right edge |
-| `prompt` | value in, bottom |
-| `session` | value in, bottom, **single**, accepts `session` — a chat chip |
-| `model` | value in, bottom — usually a model node |
-| `result` | value out — the assistant's final text |
-| `config.reasoning` | `off`/`low`/`medium`/`high`, gated on the resolved model |
-
-`config.session` and `config.model` are **legacy fallbacks with no input on the
-node**, kept the way `if`'s `b_literal` is: a graph saved before the ports existed
-carries those keys and must keep running. Blank (or absent) → `"workflow"` and
-`lib/agent.ts`'s `DEFAULT_MODEL`. The `model` port resolves exactly as the `agent` node's
-does, evaluated after `prompt` because both land in the value stream the golden
-fixtures pin.
-
-`reasoning` uses the same `dynamicOptions` gate as the agent's: `canvas.tsx`'s
-`agentReasoningOptions` resolves the slug and offers the full effort set for a
-reasoning-capable model, `off` alone for a known non-reasoning one, and locks on
-an unknown one. One difference — `resolveAgentModelSlug` falls back to
-`lib/agent.ts`'s `DEFAULT_MODEL` for this node type, because an unwired `model`
-port here means the default rather than "no model", and without that the select
-would lock on a node that will in fact run on a reasoning-capable model. The mode
-threads through `SaturnTurn.reasoning` to `TurnRequest`; `openrouter.toReasoningParam`
-is the allowlist for both providers, so a blank or unknown value simply omits the
-parameter. `DEFAULT_MODEL` is an OpenRouter slug, so on an Anthropic-only account
-this node needs a model wired in or set in its config.
-
-Both defaults live in the interpreter's `execSaturn` rather than in the injected
-effect, so the golden fixture pins them — `fixtures/cases/saturn-agent.json`'s
-second node leaves both fields blank, which is a thing a port can silently get
-wrong.
-
-**Two ways to bind the chat, port first.** A chat chip dropped on the `session`
-port resolves to an id through the same `single_grant` the `agent` node uses —
-statically from the chip's node type, never evaluated as a value — and that id is
-what the turn runs in. With the port unwired it falls back to `config.session` as
-a NAME, which `saturn.sessionByName` get-or-creates against the per-user unique
-index,
-so a node placed without a chip still costs no UI at all. The ceiling that buys:
-renaming that session in the chat's dropdown orphans a *name-bound* node onto a
-fresh session of the old name. Cron runs then append to a chat the user reads —
-chosen deliberately, and wiring the port is the way out of it.
-
-`fixtures/cases/saturn-agent-session.json` pins the ports and the legacy fallback
-in one graph: a chat chip and a model node feed a node whose `config.session` and
-`config.model` say something else, and the expected file shows the ports winning.
-`saturn-agent.json` — untouched since before the ports — is the other half: it
-wires neither, so it still binds by those same config keys.
-
-The node's turn runs with `nested: true`, which **drops two tools from the
-surface** — from the offered specs *and* from the state `dispatch` re-checks
-against, because a model can name a tool it was never offered. `run_workflow` is
-the recursion guard: a workflow run cannot start another workflow run.
-`rename_chat` is the binding guard: the node get-or-creates its session by NAME,
-so a turn that renamed its own chat would leave the next run building a fresh
-empty one under the old name. Everything else, memory included, is the chat's
-surface exactly, including the user's own off / read / read+write grants
-(`docs/registry.md`, kind `saturn`).
-
-The turn also **streams into the chat window**, on the same
-`saturn-delta`/`saturn-done` frames a typed turn uses (to the workflow's owner),
-because it is writing into a session the user may have open. `runner.ts` opens
-the stream with a `u` frame — the user echo the composer would have made — and
-claims the chat first (`saturn.claimTurn`): one turn per chat, or two replies interleave into one
-assistant row. A chat already streaming refuses the node, and the run fails with
-that message rather than corrupting what is on screen.
-
-It renders with **zero designer code**: `geometry.ts`'s `isAgentEntry` matches
-`saturn` and `gateway` alike, so the horizontal layout, the left-edge flow in, the
-stacked right-edge outputs, the three bottom ports and the `ConfigControl` select
-all fall out of the catalog entry — the category buys the black frame through
-`entryStyles` and nothing else. The split exists precisely so neither predicate
-special-cases a key, which is what the "resolve colors through `entryStyles`"
-invariant is there to prevent.
-
-Execution is the `saturn` field of `Effects`, wired in `runner.ts` — the
-whole turn behind one function, which is why `agent.Request` and the six frozen
-`agent-*` expected files are untouched. Its `SaturnTurn` carries the resolved chat id
-(`chat`; `null` → bind by name), and the fixture stub prints the name-bound case
-exactly as it did before the port existed, which is what keeps
-`expected/saturn-agent.json` frozen. The turn's deltas go nowhere: the run
-console gets the final text, the session transcript gets all of it
-(`docs/ui.md`).
 
 ### Caps
 

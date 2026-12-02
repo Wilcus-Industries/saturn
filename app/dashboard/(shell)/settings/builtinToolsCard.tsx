@@ -24,7 +24,7 @@ export default function BuiltinToolsCard({
                 <span className={"text-2xl"}>{entry.emoji}</span>
                 <div className={"flex min-w-0 flex-col"}>
                     <span className={"truncate font-mono text-sm"}>{entry.name}</span>
-                    <span className={"truncate font-mono text-xs text-gray-400"}>built in</span>
+                    <span className={"truncate font-mono text-xs text-gray-400"}>Built in</span>
                 </div>
             </div>
             <div
@@ -37,8 +37,8 @@ export default function BuiltinToolsCard({
                 <div className={"ml-auto flex shrink-0 items-center gap-3"}>
                     <ModalShell
                         wide
-                        title={"saturn tools"}
-                        submitLabel={"save →"}
+                        title={"Saturn tools"}
+                        submitLabel={"Save →"}
                         action={async (formData: FormData) => {
                             try {
                                 await call("saturn_save_tools", {
@@ -57,7 +57,7 @@ export default function BuiltinToolsCard({
                                 onClick={open}
                                 className={"font-mono text-sm text-blue-400"}
                             >
-                                edit
+                                Edit
                             </button>
                         )}
                     >

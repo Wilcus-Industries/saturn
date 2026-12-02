@@ -24,8 +24,8 @@ Subsystem detail lives in `docs/` — read the one your task touches, not all of
 | file | covers |
 |---|---|
 | `docs/ui.md` | routes, sign-in, the dashboard shell, the Saturn Agent chat, the client seam (`lib/ipc.tsx`) |
-| `docs/designer.md` | designer canvas: gestures, toolbox, popovers, validation surfacing, the docked agent panel, `geometry.ts` |
-| `docs/nodes.md` | node catalog (`catalog.json` / `lib/workflow.ts`) + the `agent` and `saturn-agent` nodes, grants, memory tools |
+| `docs/designer.md` | designer canvas: gestures, toolbox, popovers, docking and the agent pod, validation surfacing, the docked agent panel, `geometry.ts` |
+| `docs/nodes.md` | node catalog (`catalog.json` / `lib/workflow.ts`) + the `agent` node, grants, memory tools |
 | `docs/workflows.md` | Postgres schema, the run pipeline, the cron scheduler, the interpreter and its golden fixtures |
 | `docs/registry.md` | `registry_entry` — MCP servers, skills, memory stores, variables, and Saturn's own builtin tools; the `secret` table |
 | `docs/integrations.md` | outbound senders (Discord/Telegram/HTTP) + inbound events (Discord Gateway, Telegram poller, GitHub poller, webhook route) |
@@ -36,7 +36,7 @@ Subsystem detail lives in `docs/` — read the one your task touches, not all of
 - `npm run db:migrate` — applies `db/schema.sql` (idempotent) to `DATABASE_URL`, else the one in `.env.local`. Run it after pulling a schema change
 - `npm run dev` — `next dev` on :3000, with all four background loops live (`instrumentation.ts`). One `next dev` per checkout: a second is refused. Hot reload works from `localhost` and from `BETTER_AUTH_URL`'s hostname only (`allowedDevOrigins` in `next.config.ts`, read through `env.baseUrl`)
 - `npm run build` / `npm start` — `next build`, then `next start`: the production server. The build starts no loop and opens no database connection (`env.ts` getters, `instrumentation.ts`)
-- `npm test` — `vitest run`: 31 files, 355 tests, including the 49 golden interpreter fixtures and the 30 validator cases in `fixtures/validation.json`. **The only test suite.** It migrates and uses `saturn_test`, never the dev database (`vitest.config.ts` pins the env)
+- `npm test` — `vitest run`: 32 files, 360 tests, including the 47 golden interpreter fixtures and the 30 validator cases in `fixtures/validation.json`. **The only test suite.** It migrates and uses `saturn_test`, never the dev database (`vitest.config.ts` pins the env)
 - `npm run lint` — regenerates-and-compares `catalog.json`, then ESLint. **`catalog.json` is generated** from `lib/integrations.ts`; edit a descriptor there and run `node scripts/gen-catalog.mjs` or the check fails
 - `npx tsc --noEmit -p .` — the type check. `call()` is untyped, so a renamed command still compiles: grep `lib/server/commands.ts`
 
@@ -119,8 +119,7 @@ chat docks beside the designer canvas. `lib/server/saturn.ts` owns all of it —
 the persisted sessions, the builtin tool surface it drives Saturn's own data
 with (17 tools), and the turn loop that streams over
 `saturn-delta` / `saturn-done`. Every tool wraps a `store`/`registry`/`workflow`/
-`runner` entry point that already exists; the same loop runs behind the
-`saturn-agent` canvas node. It is a general assistant, not only a graph author:
+`runner` entry point that already exists. It is a general assistant, not only a graph author:
 `call_mcp_tool` routes to `runner.executeMcpTool`. It has no shell and no file
 access. **That surface is itself a registry entry** — one
 row of `kind = "saturn"` per user, so every builtin gets the settings tri-state
@@ -222,6 +221,7 @@ or in the named module's header comment.
 - A node box must never carry its frame as a real CSS `border` — ports anchor on the border box and every marker would shift inward. Paint frames with the `nodeFrame.tsx` inset overlay.
 - Resolve node colors through `entryStyles(entry)`, never by indexing `CATEGORY_STYLES` with `entry.category`.
 - `Node` and per-edge paths are memoized and read live state through refs — a new per-render prop on `Node` kills the memo.
+- **Docking is derived in `designer/dock.ts`, never stored** — a chip or model "inside" an agent is an ordinary node plus an edge into the agent's port; the saved graph has no dock field (`docs/open-decisions.md` §4.15).
 - **The designer is mounted by `(shell)/layout.tsx`, not by its route** — switching nav tabs hides it (`display:none`) so its undo history, viewport, selection, console and panel width survive; its `page.tsx` only writes `?id=` into `openStore.ts` (`docs/open-decisions.md` §2.11). Every `window` listener the subtree owns must be gated on the `active` prop (a hidden `canvas.tsx` still `preventDefault`s the space bar, app-wide) — except `pagehide`, which must fire hidden too. And every `delete_workflow` caller must `closeDesigner(id)`, or the hidden editor retries `save_workflow` against a deleted row forever; there are two such sites, `designer/topbar.tsx` and `workflowCard.tsx`.
 
 **Routing**

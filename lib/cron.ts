@@ -63,23 +63,23 @@ export function describeCron(cron: string): string {
 
     // * * * * *  /  */n * * * *  (the builder only steps minutes with all-star rest)
     if (hF === "*" && domF === "*" && dowF === "*") {
-        if (mF === "*") return "every minute";
+        if (mF === "*") return "Every minute";
         const step = minuteStep(mF);
-        if (step !== null) return `every ${step} minutes`;
+        if (step !== null) return `Every ${step} minutes`;
     }
 
     const m = num(mF, 0, 59);
     if (m === null) return cron;
 
     // m * * * *
-    if (hF === "*" && domF === "*" && dowF === "*") return `hourly at :${pad2(m)}`;
+    if (hF === "*" && domF === "*" && dowF === "*") return `Hourly at :${pad2(m)}`;
 
     const h = num(hF, 0, 23);
     if (h === null) return cron;
     const time = `${pad2(h)}:${pad2(m)}`;
 
     // m h * * *
-    if (domF === "*" && dowF === "*") return `daily at ${time}`;
+    if (domF === "*" && dowF === "*") return `Daily at ${time}`;
 
     // m h * * d
     if (domF === "*") {
@@ -90,7 +90,7 @@ export function describeCron(cron: string): string {
     // m h D * *
     if (dowF === "*") {
         const dom = num(domF, 1, 31);
-        return dom === null ? cron : `monthly on the ${ordinal(dom)} at ${time}`;
+        return dom === null ? cron : `Monthly on the ${ordinal(dom)} at ${time}`;
     }
 
     return cron;

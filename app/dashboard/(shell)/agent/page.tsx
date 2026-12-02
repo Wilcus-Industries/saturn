@@ -74,7 +74,7 @@ export default function Agent() {
                 shell's max-w-5xl costs nothing. The notes ride above it here
                 rather than beside the sidebar */}
             <div className={"flex min-w-0 flex-1 flex-col px-3 pb-4 sm:px-8"}>
-                {loading && !sessionId && <Loading what={"loading chat"} />}
+                {loading && !sessionId && <Loading what={"Loading chat"} />}
                 {error && <ErrorNote error={error} retry={reload} />}
                 {sessionId && <AgentChat models={data?.[1]} />}
             </div>

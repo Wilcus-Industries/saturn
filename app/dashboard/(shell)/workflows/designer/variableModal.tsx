@@ -109,18 +109,18 @@ export default function VariableModal({
                     className={"flex flex-col gap-4"}
                 >
                     <h2 className={"font-mono text-xl"}>
-                        {editing ? "edit variable" : "new variable"}
+                        {editing ? "Edit variable" : "New variable"}
                     </h2>
                     <p className={"font-mono text-xs text-gray-400"}>
                         {secret
-                            ? "the value is stored server-side and never shown again — nodes carry only an opaque placeholder, resolved inside app actions at run time"
-                            : "a plain variable — viewable and editable here; nodes still carry an opaque placeholder, resolved inside app actions at run time"}
+                            ? "The value is stored server-side and never shown again — nodes carry only an opaque placeholder, resolved inside app actions at run time."
+                            : "A plain variable — viewable and editable here; nodes still carry an opaque placeholder, resolved inside app actions at run time."}
                     </p>
 
                     {editing && <input type={"hidden"} name={"id"} value={editing.id} />}
 
                     <Field
-                        label={"name"}
+                        label={"Name"}
                         name={"name"}
                         required
                         autoFocus
@@ -142,11 +142,11 @@ export default function VariableModal({
                             disabled={!!editing}
                             onChange={(e) => setSecret(e.target.checked)}
                         />
-                        secret (write-only, never revealed)
+                        Secret (write-only, never revealed)
                     </label>
 
                     <Field
-                        label={"value"}
+                        label={"Value"}
                         name={"value"}
                         type={secret ? "password" : "text"}
                         required={!editing}
@@ -161,7 +161,7 @@ export default function VariableModal({
                     {secret && editing?.hasValue && (
                         <label className={"flex items-center gap-2 font-mono text-xs text-gray-400"}>
                             <input type={"checkbox"} name={"clearValue"} />
-                            clear stored value
+                            Clear stored value
                         </label>
                     )}
 
@@ -177,7 +177,7 @@ export default function VariableModal({
                                     confirmDelete ? "text-red-400" : "text-gray-400 hover:text-red-400"
                                 }`}
                             >
-                                {confirmDelete ? "click again to delete" : "delete"}
+                                {confirmDelete ? "Click again to delete" : "Delete"}
                             </button>
                         ) : (
                             <span />
@@ -187,7 +187,7 @@ export default function VariableModal({
                                 font-mono text-sm transition-colors duration-200
                                 hover:bg-foreground hover:text-background`}
                         >
-                            {editing ? "save →" : "add →"}
+                            {editing ? "Save →" : "Add →"}
                         </ActionButton>
                     </div>
                 </form>

@@ -67,9 +67,11 @@ mid-gesture, no history push), and a ~500ms settle timer commits the whole burst
 as **one** undo step through the drag path's `commitDrag`. It is flushed early by
 any non-arrow action, a selection change, or unmount.
 
-Other shortcuts: Cmd/Ctrl+A select-all, Cmd/Ctrl+D duplicate, Delete/Backspace
-removes the selection (including a selected edge), Escape runs a ladder —
-cancel an active node drag, then clear edge selection, then clear node selection.
+Other shortcuts: Cmd/Ctrl+A select-all (every drawn node), Cmd/Ctrl+D
+duplicate, Delete/Backspace removes the selection (including a selected edge) —
+duplicate and delete take what is docked only in a selected agent along — and
+Escape runs a ladder — cancel an active node drag, then clear edge selection,
+then close the agent pod, then clear node selection.
 The Escape double-fire is avoided **by phase**: `node.tsx`'s drag-cancel listener
 is registered `{capture: true}` and only calls `stopPropagation()` while a drag is
 actually active, so cancelling a drag no longer also clears the selection, and an
@@ -95,7 +97,7 @@ load, and a bottom-right control cluster holds the ⛶ fit button and the 🤖 t
 for the docked agent panel.
 
 **Per-node derivation lives in one `nodeProps` memo** keyed on
-`[graph, byKey, modelModalities, modelReasoning]`. Nothing view-dependent belongs
+`[graph, visible, byKey, dock]`. Nothing view-dependent belongs
 in it, or every pan/zoom frame redoes all the port geometry.
 
 `byKey` is memoized on the `\0`-joined set of node **types**, never on
@@ -134,7 +136,7 @@ step. Instant-delete-on-click is gone.
 
 Four tabbed groups — `blocks` / `apps` / `agents` / `models` — over a pinned
 bottom **variables** split. The `agents` group is the grant chips in category
-order: the two agent nodes (`saturn` then `gateway`, both headingless), then
+order: the agent node (`saturn`, headingless), then
 `tools` / `skills` / `memory` / `chats` (`AGENTS_CATEGORIES`). Chats come from `saturn_list_sessions`, not the registry,
 so their empty state points at Saturn Agent rather than settings (`EMPTY_HINT`). Per-group entry lists are built in `useMemo`s, not
 inline JSX.
@@ -179,10 +181,8 @@ Each popover keeps its own before-snapshot and commits through `commitConfig` in
 | popover | opened by | writes |
 |---|---|---|
 | `cronPopover.tsx` | the schedule circle | `config.cron` (hosts `CronBuilder` in callback mode) |
-| `toolPickerPopover.tsx` | an MCP server chip | `config.exclude` — a checkbox per grantable tool |
-| `systemPopover.tsx` | the agent's `system` set/— button | `config.system`; the button dims and locks when the port is wired |
 | `pathPicker.tsx` | the `{}` button on `extract.path` | a dot-path, from a JSON tree of the sampled upstream value |
-| `chipInfoPopover.tsx` | a skill or memory chip | nothing — read-only info + a wiring hint |
+| `chipInfoPopover.tsx` | a loose grant chip, MCP included | nothing — read-only info + "Drop onto an agent to grant it." |
 | `variableModal.tsx` | a variable box (or the toolbox row) | the registry, then `onRegistryChange` |
 | `webhookPopover.tsx` | an `event:webhook` node | nothing in the graph — see below |
 
@@ -202,6 +202,48 @@ Copy needs a secure context, i.e. https or localhost. The handler is a stable
 The path picker samples the port that actually feeds the clicked config field —
 its `overriddenBy` port when declared, else the node's first value input
 (`extract.path` has no `overriddenBy`, so it keeps sampling `value`).
+
+## Docking
+
+The `agent` node is an 84px square that holds its model and grant chips. It is
+**a view, not a format**: a docked item is still a chip or model node plus a
+value edge into the agent's `model` / `tools` / `skills` / `memory` / `session`
+port, exactly what the validator and the interpreter read. `dock.ts` (pure,
+tested by `dock.test.ts`) derives it, once per graph in `designer.tsx`:
+
+- a **chip** is docked iff it has an edge into its dock port on an agent;
+- a **model** is docked iff it has outgoing edges and every one lands on an
+  agent's `model` port — one that also feeds a print node stays on the canvas,
+  edges drawn, and that agent shows its `model` port;
+- docked nodes are `hidden`: the canvas draws and hit-tests the graph minus
+  them, and an edge out of a hidden node vanishes with it (`resolveEnd` finds
+  no node). A chip wired to two agents is drawn in both.
+
+The square shows the model's logo and up to five chip icons (`dockSummary`, one
+comparable string per agent). Clicking it — a press with no drag and no shift —
+selects it and opens **the pod** (`agentPod.tsx`); clicking it again closes it.
+One pod at a time: `openAgentId` holds only while the selection is exactly that
+agent, so any selection change closes it. The pod renders in screen space beside
+the zoomed world layer, 320px wide, 12px under the square, clamped into the
+canvas, and holds everything inline — model (an unpreset slug stays editable),
+tools with each MCP chip's tool checklist (`config.exclude`), skills, memory,
+chat, the system prompt (locked while its port is wired) and the output and
+reasoning selects, whose options come from the resolved model for the open agent
+only. Its pointer-downs and keys stop at the pod (no pan, no window ladder
+but Cmd/Ctrl+S; Escape closes it), and the canvas's wheel zoom skips `[data-pod]`.
+
+Gestures, each one undo step through `replaceGraph` (after `flushNudge()`):
+
+| gesture | does |
+|---|---|
+| toolbox chip/model onto a square or its pod | `dock`, a single slot (model, memory, chat) replaced with a toast, then the pod opens |
+| loose chip/model dragged alone onto a square | the same, built from the pre-drag graph so undo puts it back |
+| a pod row's × | `undock` — the node goes with its last edge |
+| a pod row dragged out | onto another agent: moved there; onto bare canvas: loose there; onto its own square or pod, or off the canvas: cancelled |
+
+A compatible drag glows the square under it (`dockHover`). A loose chip click
+opens the info popover. A validation issue on a docked node rolls up onto every
+agent it is in, and selecting it in the issues panel opens its agent.
 
 ## Validation surfacing
 
@@ -304,6 +346,13 @@ hollow circles. Both are rotation-agnostic; no branch rotates them.
 
 Config rows have per-field height (`configRowHeight`: `CONFIG_ROW_H` 36,
 textareas `TEXTAREA_ROW_H` 72).
+
+The agent square (`AGENT_S` 84, plus a 24px label strip) has fixed,
+graph-independent anchors: flow `in` mid-left, `out` / `result` at 1/3 and 2/3
+down the right edge, `system` / `prompt` / `model` at 1/4, 1/2, 3/4 along the
+bottom. Any other input (a stray old edge into `tools`) lands on the `prompt`
+anchor. `node.tsx` reads its marker positions from `portGeometry` itself.
+Grant chips carry no port marker; they only dock.
 
 `node.tsx` defines exactly **one** component. `BlockShell` (the borderless outer
 wrapper + selection outline + drag handlers all eight shape branches render),

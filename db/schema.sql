@@ -125,15 +125,15 @@ create table if not exists saturn_session (
     name       text not null,
     created_at bigint not null,
     updated_at bigint not null,
-    -- a saturn-agent node binds to its chat by name, so names are unique per user
+    -- names are unique per user: the chat dropdown tells chats apart by name
     unique (user_id, name)
 );
 -- the per-chat working directory went with the shell tool; a database created
 -- before that still carries the column
 alter table saturn_session drop column if exists cwd;
 
--- One row per message, not a blob per session: the chat and a saturn-agent node
--- run both append. `id` stays an increasing integer, not a uuid: messages are
+-- One row per message, not a blob per session: the chat and an agent node's
+-- session port both append. `id` stays an increasing integer, not a uuid: messages are
 -- ordered by it, and a summary row's `parts.upto` is a watermark on it.
 create table if not exists saturn_message (
     id         bigint generated always as identity primary key,

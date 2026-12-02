@@ -20,7 +20,7 @@ export function DeleteItemButton({ id, onDeleted }: { id: string; onDeleted: () 
                 onClick={() => setArmed(true)}
                 className={"shrink-0 font-mono text-xs text-gray-400 hover:text-red-500"}
             >
-                forget
+                Forget
             </button>
         );
     }
@@ -34,7 +34,7 @@ export function DeleteItemButton({ id, onDeleted }: { id: string; onDeleted: () 
             className={`shrink-0 border border-red-500 px-2 font-mono text-xs transition-colors
                 duration-200 hover:bg-red-600 hover:text-white`}
         >
-            confirm?
+            Confirm?
         </button>
     );
 }
@@ -57,7 +57,7 @@ export function WipeStoreButton({ id, onWiped }: { id: string; onWiped: () => vo
                 className={`font-mono text-sm text-gray-400 transition-colors duration-200
                     hover:text-red-500`}
             >
-                wipe all
+                Wipe all
             </button>
         );
     }
@@ -69,7 +69,7 @@ export function WipeStoreButton({ id, onWiped }: { id: string; onWiped: () => vo
             className={`border border-red-500 px-3 py-1 font-mono text-sm transition-colors
                 duration-200 hover:bg-red-600 hover:text-white`}
         >
-            confirm wipe?
+            Confirm wipe?
         </button>
     );
 }

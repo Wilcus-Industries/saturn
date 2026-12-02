@@ -81,18 +81,18 @@ export default function ConsolePanel({
                 }
             />
             <div className={"flex items-center gap-4 border-b border-foreground/15 px-3 py-1.5"}>
-                <h2 className={"text-[10px] uppercase tracking-wider text-gray-400"}>console</h2>
+                <h2 className={"text-[10px] uppercase tracking-wider text-gray-400"}>Console</h2>
                 <button
                     type={"button"}
                     onClick={onClear}
                     className={"ml-auto text-gray-400 transition-colors hover:text-foreground"}
                 >
-                    clear
+                    Clear
                 </button>
                 <button
                     type={"button"}
                     onClick={onClose}
-                    aria-label={"close console"}
+                    aria-label={"Close console"}
                     className={"text-gray-400 transition-colors hover:text-foreground"}
                 >
                     ×
@@ -106,14 +106,14 @@ export default function ConsolePanel({
                 }}
                 className={"min-h-0 flex-1 overflow-y-auto px-3 py-1"}
             >
-                {lines.length === 0 && <div className={"text-gray-400"}>(no output)</div>}
+                {lines.length === 0 && <div className={"text-gray-400"}>(No output)</div>}
                 {lines.map((line, i) =>
                     line.kind === "image" ? (
                         // eslint-disable-next-line @next/next/no-img-element -- data URL, not an optimizable asset
                         <img
                             key={i}
                             src={line.text}
-                            alt={"output image"}
+                            alt={"Output image"}
                             className={
                                 "my-1 max-h-32 max-w-full border border-foreground/15 object-contain"
                             }

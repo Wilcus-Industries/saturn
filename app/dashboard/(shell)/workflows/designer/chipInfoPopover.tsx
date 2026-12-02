@@ -1,14 +1,14 @@
 "use client";
 
 import type { CatalogEntry } from "@/lib/workflow";
+import EntryIcon from "./entryIcon";
 import PopoverShell from "./popoverShell";
 
-// fixed-position read-only info popover anchored under a skill or memory grant
-// chip: emoji + name + description + a one-line wiring hint. Uses the shared
-// PopoverShell (measure-and-clamp positioning + backdrop that freezes canvas
-// events and closes on click). Skill/memory chips carry no config, so this is
-// purely informational — the counterpart to the mcp chip's tool picker, which
-// makes every chip clickable rather than a dead-click next to it.
+// fixed-position read-only info popover anchored under a loose grant chip (mcp
+// included): icon + name + description + a one-line docking hint. Uses the
+// shared PopoverShell (measure-and-clamp positioning + backdrop that freezes
+// canvas events and closes on click). Purely informational — a chip's settings
+// (an mcp chip's tool checklist) live in the agent pod once it is docked.
 export default function ChipInfoPopover({
     anchor,
     entry,
@@ -18,7 +18,6 @@ export default function ChipInfoPopover({
     entry: CatalogEntry; // the chip's catalog entry — label/emoji/description
     onClose: () => void;
 }) {
-    const isMemory = entry.category === "memory";
     return (
         <PopoverShell
             anchor={anchor}
@@ -28,19 +27,15 @@ export default function ChipInfoPopover({
             }
         >
             <div className={"flex items-center gap-2"}>
-                {entry.emoji && <span className={"text-lg leading-none"}>{entry.emoji}</span>}
+                <EntryIcon entry={entry} />
                 <span className={"truncate font-semibold"}>{entry.label}</span>
             </div>
             {entry.description ? (
                 <p className={"whitespace-pre-wrap text-[11px] text-gray-400"}>{entry.description}</p>
             ) : (
-                <p className={"text-[11px] text-gray-500"}>no description</p>
+                <p className={"text-[11px] text-gray-500"}>No description</p>
             )}
-            <p className={"text-[10px] text-gray-500"}>
-                {isMemory
-                    ? "wire the output into an agent's memory port"
-                    : "wire the output into an agent's skills port"}
-            </p>
+            <p className={"text-[10px] text-gray-500"}>Drop onto an agent to grant it.</p>
         </PopoverShell>
     );
 }
