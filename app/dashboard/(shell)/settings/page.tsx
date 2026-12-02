@@ -5,7 +5,7 @@ import ConfirmButton from "@/app/dashboard/confirmButton";
 import EntryModal from "@/app/dashboard/entryModal";
 import { Download } from "@/app/dashboard/icons";
 import McpLogo from "@/app/dashboard/mcpLogo";
-import { Avatar } from "@/app/dashboard/(shell)/agent/sessionSidebar";
+import { Avatar } from "@/app/dashboard/userMenu";
 import { authClient } from "@/lib/auth-client";
 import { call, ErrorNote, Loading, useAsync } from "@/lib/ipc";
 import { faviconDomain, type RegistryEntryRow } from "@/lib/registry";

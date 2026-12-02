@@ -199,3 +199,53 @@ body {
     translate: none;
   }
 }
+
+/* route transitions under the Saturn sky (/ <-> /login) — activated by
+   <PageTransition> via Link transitionTypes. Forward navs lift content up and
+   away; back navs sink it down. */
+@keyframes vt-page-out-up {
+  to { opacity: 0; translate: 0 -14px; }
+}
+@keyframes vt-page-in-up {
+  from { opacity: 0; translate: 0 14px; }
+}
+@keyframes vt-page-out-down {
+  to { opacity: 0; translate: 0 14px; }
+}
+@keyframes vt-page-in-down {
+  from { opacity: 0; translate: 0 -14px; }
+}
+
+::view-transition-old(.vt-page-exit-forward) {
+  animation: vt-page-out-up 160ms ease-in both;
+}
+::view-transition-new(.vt-page-enter-forward) {
+  animation: vt-page-in-up 320ms cubic-bezier(0.22, 1, 0.36, 1) 140ms both;
+}
+::view-transition-old(.vt-page-exit-back) {
+  animation: vt-page-out-down 160ms ease-in both;
+}
+::view-transition-new(.vt-page-enter-back) {
+  animation: vt-page-in-down 320ms cubic-bezier(0.22, 1, 0.36, 1) 140ms both;
+}
+
+/* the saturn scene is named so it stays live during route transitions instead
+   of being snapshotted — otherwise the ascii animation would freeze mid-swap */
+::view-transition-group(saturn-scene) {
+  animation: none;
+}
+::view-transition-old(saturn-scene) {
+  display: none;
+}
+::view-transition-new(saturn-scene) {
+  animation: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  ::view-transition-old(*),
+  ::view-transition-new(*),
+  ::view-transition-group(*) {
+    animation-duration: 0s !important;
+    animation-delay: 0s !important;
+  }
+}

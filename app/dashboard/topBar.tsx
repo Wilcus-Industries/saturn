@@ -11,9 +11,10 @@ import {
 } from "@/app/dashboard/(shell)/workflows/designer/openStore";
 import { NAV, isActive } from "./nav";
 import NavIcon from "./navIcon";
+import UserMenu from "./userMenu";
 
 // The shell's only navigation: one 3rem bar across the top of the window, mark
-// then chips. Descended from the hosted product's phone top bar (`mobileNav.tsx`,
+// then chips, then the account picture at the right edge. Descended from the hosted product's phone top bar (`mobileNav.tsx`,
 // dropped in c88d578 and restored here) with the width gate removed, because a
 // laptop-width window has room for the chips beside the mark and this reads better
 // than the rail it replaced — a 16rem sidebar spent a sixth of the window on five
@@ -90,6 +91,9 @@ export default function TopBar() {
                     );
                 })}
             </nav>
+
+            {/* the account: picture only, pushed to the right edge (ml-auto) */}
+            <UserMenu />
         </header>
     );
 }

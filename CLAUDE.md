@@ -138,8 +138,8 @@ row of `kind = "saturn"` per user, so every builtin gets the settings tri-state
 **The frontend is a client.** Every dashboard page is `"use client"`, fetches
 through `call()`, and refetches on `data-changed`, which the server emits after
 mutations nobody is awaiting (a background run, a Saturn turn). The only server
-components are `app/login/page.tsx` (session check, whether Google is configured) and the `/`
-landing page (`app/(saturn)/`, static marketing, no `call()`); there are no server actions.
+components are `app/(saturn)/login/page.tsx` (session check, whether Google is configured) and the `/`
+landing page (`app/(saturn)/page.tsx`, static marketing, no `call()`); there are no server actions.
 
 ## Invariants
 

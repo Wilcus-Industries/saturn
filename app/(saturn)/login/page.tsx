@@ -2,11 +2,11 @@ import type { Metadata } from "next";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { auth } from "@/lib/auth";
-import LoginForm from "./loginForm";
+import Connect from "./connect";
 
 export const metadata: Metadata = { title: "Sign in · Saturn" };
 
-// Server half of the sign-in page: the only two things the form cannot know
+// Server half of the sign-in page: the only two things Connect cannot know
 // from the browser. headers() makes the page render per request, so whether
 // Google is offered follows the server's env, not the build machine's.
 export default async function LoginPage() {
@@ -15,5 +15,5 @@ export default async function LoginPage() {
     if (await auth.api.getSession({ headers: await headers() })) redirect("/dashboard/agent");
 
     // lib/auth.ts registers Google only when both of its credentials are set
-    return <LoginForm google={!!auth.options.socialProviders.google} />;
+    return <Connect google={!!auth.options.socialProviders.google} />;
 }
