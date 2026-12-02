@@ -8,11 +8,16 @@ import { getSessionCookie } from "better-auth/cookies";
 // redirect to an HTML page). /login does its own real session check before
 // sending a signed-in visitor into the app: a stale cookie bounced from /login
 // by a presence check like this one would leave its owner no way to sign in.
+// "/" is the public landing page; a cookie holder is sent on into the app.
 export function proxy(request: NextRequest) {
-    if (getSessionCookie(request)) return NextResponse.next();
+    const signedIn = !!getSessionCookie(request);
+    if (request.nextUrl.pathname === "/") {
+        return signedIn ? NextResponse.redirect(new URL("/dashboard/agent", request.url)) : NextResponse.next();
+    }
+    if (signedIn) return NextResponse.next();
     return NextResponse.redirect(new URL("/login", request.url));
 }
 
 export const config = {
-    matcher: "/dashboard/:path*",
+    matcher: ["/", "/dashboard/:path*"],
 };

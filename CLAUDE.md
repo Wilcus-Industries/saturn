@@ -124,7 +124,7 @@ chip per paired computer, granting an agent `use_computer`) and one chip per Sat
 chat (`saturn.sessionCatalog`) into one `byKey` map (`workflow.byKey`) threaded
 through designer and interpreter alike.
 
-**Saturn Agent is the front door.** `/` opens `/dashboard/agent`, and the same
+**Saturn Agent is the front door.** `/` is the public landing page for strangers; `proxy.ts` sends a session-cookie holder on to `/dashboard/agent`, and the same
 chat docks beside the designer canvas. `lib/server/saturn.ts` owns all of it —
 the persisted sessions, the builtin tool surface it drives Saturn's own data
 with (17 tools), and the turn loop that streams over
@@ -139,7 +139,7 @@ row of `kind = "saturn"` per user, so every builtin gets the settings tri-state
 through `call()`, and refetches on `data-changed`, which the server emits after
 mutations nobody is awaiting (a background run, a Saturn turn). The only server
 components are `app/login/page.tsx` (session check, whether Google is configured) and the `/`
-redirect; there are no server actions.
+landing page (`app/(saturn)/`, static marketing, no `call()`); there are no server actions.
 
 ## Invariants
 

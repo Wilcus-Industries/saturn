@@ -6,7 +6,7 @@
 
 | route | file | notes |
 |---|---|---|
-| `/` | `app/page.tsx` | server redirect to `/dashboard/agent` |
+| `/` | `(saturn)/page.tsx` | public landing page; `proxy.ts` sends a session-cookie holder to `/dashboard/agent` |
 | `/login` | `app/login/page.tsx` + `loginForm.tsx` | sign in with Google |
 | `/dashboard/agent` | `(shell)/agent/page.tsx` | Saturn Agent — the front door |
 | `/dashboard/workflows` | `(shell)/workflows/page.tsx` | |
@@ -27,6 +27,9 @@ And the server's own routes, none of which renders a page:
 | `/api/auth/*` | `app/api/auth/[...all]/route.ts` | better-auth (`lib/auth.ts`) |
 | `GET /api/mcp/oauth/callback` | `app/api/mcp/oauth/callback/route.ts` | an MCP server's OAuth redirect (`docs/registry.md`) |
 | `POST /api/hooks/<workflowId>/<secret>` | `app/api/hooks/[workflowId]/[secret]/route.ts` | a workflow's inbound webhook (`docs/integrations.md`) |
+
+`/` is the marketing landing page: its own `(saturn)/layout.tsx`, no `call()`,
+and inert Get Started / Sign In buttons.
 
 There is **no `/dashboard` index.** Saturn Agent lives at `/dashboard/agent`, not
 `/dashboard`: `nav.ts:isActive` matches on a segment boundary, so a base of
