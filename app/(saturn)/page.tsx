@@ -2,8 +2,8 @@ import DemoWindow from "./demoWindow";
 import FeatureGrid from "./featureNode";
 import Reveal from "./reveal";
 
-// Get Started / Sign In are deliberately inert: the onboarding and sign-in
-// routes they led to went with the hosted product.
+// Get Started / Sign In are deliberately inert, by request: the landing is the
+// hosted site's copy verbatim. /login still exists but is not linked from here.
 function GetStartedLink({ className, children }: { className?: string; children: React.ReactNode }) {
     return <button type={"button"} className={className}>{children}</button>;
 }
