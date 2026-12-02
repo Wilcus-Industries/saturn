@@ -11,7 +11,6 @@ Object.assign(process.env, {
     SATURN_SECRET_KEY: "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff",
     BETTER_AUTH_SECRET: "test-only-better-auth-secret-0123456789abcdef",
     BETTER_AUTH_URL: "http://localhost:3000",
-    SATURN_SELF_HOSTED: "",
 });
 
 export default defineConfig({

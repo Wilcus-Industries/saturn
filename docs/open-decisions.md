@@ -248,6 +248,8 @@ and stayed; `eventNodeKey` and `EXTENSIONS` stayed because
 
 **Superseded 2026-11-30 in part.** The OmniRoute provider, the editable origins (`setting` table, `set_provider_origin`) and per-provider keys described below never reached the code that was ported: the Rust had two `const` rows (OpenRouter, Claude Code) with Claude Code hardcoded on `127.0.0.1:8787`, and that is what `lib/server/providers.ts` has. Claude Code now exists only on a self-hosted server (§4.5). Memory search moved from FTS5 to a Postgres `tsvector` (§4.2). The probe-cache and `list_models` grouping decisions still hold.
 
+**Superseded 2026-12-01 in part (§4.13).** `providers.ts` again has two `const` rows, OpenRouter and the Anthropic API, and routing is again a slug prefix (`anthropic:`) stripped exactly once. The second row is a hosted API on a fixed URL with its own SDK client, not an OpenAI-compatible local server; per-provider keys are two named `Secret`s, not `Secret::ProviderKey(id)`.
+
 **Decided 2026-07-27.** Claude Code joined OpenRouter as a model provider, and
 OmniRoute (`github.com/diegosouzapw/OmniRoute`, a self-hosted gateway over ~290
 upstream providers) joined the same day. `providers.rs` is a table of `const`
@@ -683,9 +685,10 @@ before either line could run. They were dead defensive code and were not ported.
 ### 2.10 `providerModal.tsx` uses a native `<dialog>`, not `modalShell.tsx`
 
 Every other modal in the app is `ModalShell`. This one cannot be: ModalShell
-wraps its children in its own `<form>` so it can own the submit action, and the
-OpenRouter provider's body is `SecretForm` — itself a `<form>`. Nested forms are
-invalid HTML and React will not render them meaningfully.
+wraps its children in its own `<form>` so it can own the submit action, and each
+provider's body (OpenRouter's, and since §4.13 Anthropic's) is `SecretForm` —
+itself a `<form>`. Nested forms are invalid HTML and React will not render them
+meaningfully.
 
 The two ways out were to re-implement `SecretForm`'s write-only convention inline
 so it fits ModalShell's action, or to use the platform. Re-implementing puts the
@@ -1158,7 +1161,10 @@ stored secret unreadable (each read fails to open), and the users must re-enter
 them. Add a key-version prefix to the stored layout before the first rotation is
 ever needed — the layout is a stored-data format.
 
-### 4.5 `SATURN_SELF_HOSTED` instead of a sandbox
+### 4.5 `SATURN_SELF_HOSTED` instead of a sandbox — **REMOVED 2026-12-01, see §4.12**
+
+> Kept as history. The flag and everything in the "self-hosted" column below are
+> gone; the "hosted" column is now simply how the app behaves.
 
 The desktop's shell ran with the user's own privileges, on the user's own
 machine, behind a grant (§1.7). On a server strangers can sign up to, the same
@@ -1205,7 +1211,8 @@ replicas. That is an invariant, not an accident; the port leans on it:
 - turn claims and per-session cancel signals (`saturn.ts`), the per-user test-run
   controllers (`commands.ts`), the scheduler's in-flight set (`runner.ts`), the
   MCP token-refresh single-flight (`registry.ts`), the webhook rate windows
-  (`inbound.ts`), the provider probe and model-list caches;
+  (`inbound.ts`), the model-list caches, and (since §4.13)
+  the per-key Anthropic model-list cache (`anthropic.ts`);
 - the four background loops: a second process would open a second Discord Gateway
   socket per bot and a second Telegram consumer per token (409s, stolen updates).
   The cron claim is a database `UPDATE`, so cron alone would survive two
@@ -1215,8 +1222,9 @@ State that both the background loops and the route handlers touch lives on
 `globalThis`, because Next bundles `instrumentation.ts` apart from the route
 handlers and `next dev` re-evaluates modules on edit; a module-level `Map` there
 would silently become two. The webhook rate windows, the scheduler's in-flight set
-and the probe and model-list caches are module-level: each is touched from one
-side only, or is a cache a second copy of which costs one extra fetch.
+and the model-list caches are module-level: each is touched from one
+side only, or is a cache a second copy of which costs one extra fetch. The
+Anthropic model-list cache (§4.13) is on `globalThis` like the shared state.
 
 A restart loses all of it: a turn or test run in flight stops (its
 `workflow_run` row stays `running`), a pending OAuth flow fails "Authorization
@@ -1246,7 +1254,7 @@ that answers public to the check and private a moment later gets through. The fi
 — pinning the checked address into the connection with an undici dispatcher — is
 a `ponytail:` comment on `assertPublicUrl`.
 
-Self-hosted, the guard is a no-op and §1.3 applies unchanged.
+There is no mode in which the guard is off (§4.12).
 
 ### 4.8 Inbound HTTP: the webhook route and the OAuth callback
 
@@ -1281,7 +1289,7 @@ Deliberately out of scope — each was decommissioned with the desktop pivot and
 nothing in the web port needs it:
 
 - **Stripe, plans, tiers and credits.** BYOK only: each user stores their own
-  OpenRouter key, nothing is metered, and there is no platform key. The billing UI
+  OpenRouter key (and, since §4.13, their own Anthropic key), nothing is metered, and there is no platform key. The billing UI
   went with them.
 - **The hosted `/mcp` server** (Saturn exposing its own tools to outside MCP
   clients). Saturn Agent's tools are internal (`saturn.dispatch`); exposing them
@@ -1302,11 +1310,13 @@ nothing in the web port needs it:
   `runner.runDueWorkflows`); every PAT-less GitHub watch shares the server IP's
   anonymous budget (`ponytail:` in `github.ts`). A model call spends the user's own
   key, which is what makes this tolerable for now.
-- **Email.** No email verification (`emailVerified` stays false and nothing reads
-  it) and no password-reset mail: better-auth's email+password runs with neither
-  sender configured. A user who forgets their password needs the operator. There
-  is no account-deletion UI either; deleting the `"user"` row cascades everything
-  the account owned, secrets included.
+- **Email.** No mail sender is configured, and none is needed: sign-in is Google
+  only (`lib/auth.ts` turns email + password off and registers no other
+  provider), so there is no password to verify or reset and the address on an
+  account is one Google vouches for. The cost is that Google is a hard
+  dependency — an instance without `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET`
+  has no way in. There is no account-deletion UI either; deleting the `"user"`
+  row cascades everything the account owned, secrets included.
 - **A whole-run timeout** (§3.4) and **re-compaction inside a turn** (§3.9) are
   unchanged by the port.
 
@@ -1318,3 +1328,141 @@ is now the one-process rule of §4.6), the native folder picker (a text field,
 §1.7a), `import_skill` by path (a file upload, §4.5), and the opener plugin
 (transcript links are `<a target=_blank rel="noopener noreferrer">`, http(s)
 only). Fonts, CSP and headers moved back into Next (`next.config.ts`).
+
+### 4.12 Every account is untrusted: the self-hosted mode is removed (2026-12-01)
+
+§4.5 kept the desktop's reach behind one operator flag. That flag is gone, and so
+is everything it gated — not parked behind a default, deleted:
+
+| was self-hosted only | now |
+|---|---|
+| `run_command`, `lib/server/bash.ts`, the session cwd (`saturn_session.cwd`, `saturn_cwd` / `saturn_set_cwd` / `saturn_branch`, the composer chip and branch line), `CLAUDE.md`/`AGENTS.md` loading | deleted. Saturn Agent has no shell and no file access; `db/schema.sql` drops the column |
+| Claude Code (`claude-code/…`, the loopback server, its probe, its Settings tile and setup modal) | deleted. OpenRouter is the only provider and a slug goes on the wire as stored; `providers.resolve` and the `extras` dialect flag went with it. **Superseded 2026-12-01 (§4.13):** the Anthropic API is a second, hosted provider, reached by an `anthropic:` slug |
+| private-network fetches | refused always. `assertPublicUrl` has no off switch |
+| sign-up closing behind the first account | gone. Sign-up is whoever Google signs in (`lib/auth.ts`) |
+| `server_info` | deleted — it only reported the flag |
+
+Why remove rather than leave it off: an unsandboxed shell that one environment
+variable turns on is one misconfiguration from remote code execution, and with
+it gone the "hosted" half of every branch was the only half left. §1.3, §1.6,
+§1.7 and §1.7a describe the desktop features this ends; they stay as history.
+
+What it costs, deliberately: nothing reaches Ollama, a NAS or a local MCP CLI,
+no model runs without ~~an OpenRouter key~~ **a provider key** (since §4.13,
+OpenRouter's or Anthropic's), and the agent cannot read or edit a
+project on the server. A graph that still names a `claude-code/` slug is sent to
+OpenRouter as-is and fails there.
+
+One seam survives, for tests only: `http.egress.allowPrivateForTests`. The
+suites drive the sender, the MCP client and the run pipeline against loopback
+peers, which the guard refuses; they flip that property for the length of a
+test. No environment variable, setting or request sets it. The over-the-wire
+tests of `openrouter.ts`, which used to borrow Claude Code's loopback URL, now
+stub `fetch` to carry OpenRouter's own URL to a local peer.
+
+### 4.13 The Anthropic API is a second model provider (2026-12-01)
+
+**Decided 2026-12-01.** A user can connect the Anthropic API
+(`api.anthropic.com`, their own key, `Secret.AnthropicKey` → account
+`anthropic-key`) next to OpenRouter. Its models get their own section in both
+pickers, and agent nodes, the `saturn-agent` node and the Saturn Agent chat
+(title and compaction included) run on them. It is a hosted API on a fixed URL,
+like OpenRouter. It is not a local model provider, and §4.12 is unchanged: no
+loopback server and no origin an account can set.
+
+**A slug prefix, not a stored provider id.** `anthropic:<model id>` is an
+Anthropic model; every other slug is OpenRouter's, sent exactly as stored, and
+that includes OpenRouter's own `anthropic/…` slugs. `providers.resolveModel`
+strips the prefix exactly once (`anthropic:anthropic:x` is the model
+`anthropic:x`), the rule §1.6 settled for the desktop's providers. A provider
+column or a `provider` config field would have meant a schema change, a graph
+migration and new golden fixtures. `fixtures/expected/` and
+`fixtures/validation.json` are frozen, and every slug in them keeps meaning
+OpenRouter because it has no prefix. `validModelId` already allowed `:`, and it
+still checks the full stored slug, prefix included. `ANTHROPIC_MODEL_PREFIX`
+lives in the client-safe `lib/agent.ts`, so the designer and the composer pick
+a logo and a label from the same constant.
+
+**The official SDK, not hand-written fetch.** The OpenAI-compatible endpoint
+would have let `openrouter.ts` serve both, but the parts that matter here are
+Anthropic-only: thinking blocks with signatures that must be replayed verbatim
+across a tool loop, effort and thinking settings chosen from what each model
+reports, and typed errors. A hand-written client would re-implement the SSE
+event grammar and the content-block shapes the SDK already types. It is the
+one API-client dependency, used only in `anthropic.ts`, and pinned down per
+call: an explicit key, `authToken: null`, a const `baseURL`, `maxRetries: 0`,
+`logLevel: "off"`, `openTelemetry: false`, and a `fetch` that is
+`globalThis.fetch` with `redirect: "manual"`. One environment read is left that
+no option turns off: the constructor reads `ANTHROPIC_CUSTOM_HEADERS` (and the
+unused `ANTHROPIC_WEBHOOK_SIGNING_KEY`). Only the operator sets those. The SDK
+applies those headers after its auth header, so an `Authorization` line there
+would replace every user's key; the fetch wrapper therefore re-sets
+`authorization` to the call's own key (and drops any `x-api-key`) on every
+request. The variable can add headers, never swap the credential. Every
+failure is still rendered through `openrouter.modelError` as
+`model call failed: …`, and no SDK message is passed through. SDK 1.16 sends
+the key as `Authorization: Bearer`, not `x-api-key`; the test pins that.
+
+**One dispatch.** `runner.modelKey(userId, slug)` returns a `ModelCred`
+(provider, wire model id, key) and is still the only key path for a model
+call. `list_models` is the one other read: it reads the Anthropic key to fetch
+that key's own model list. `models.ts` is
+the only module the callers import chat functions from. The two clients share
+`openrouter.ts`'s request and result types, so the only provider-specific value
+a caller ever holds is the opaque `native` on an assistant turn: Anthropic's
+verbatim content blocks, thinking included. It lives inside one turn's tool
+loop and is never persisted, so a chat replayed from the database is plain text.
+If a request that replayed `native` gets a 400, it is retried once with every
+thinking block removed. Removing all of them is always valid; removing some is
+not.
+
+**No server-side model fallbacks.** The user picked this model on their own
+key, and a silent switch to another model is not ours to make. A missing key is
+`no connected provider for this model`, and there is no falling back to the
+other provider either. (The composer does fall back to a *listed* model when
+the remembered pick is in no connected provider's list, `effectiveModel`. That
+is a visible choice in the UI, not a silent switch on the wire. It never fires
+when the pick's own provider is connected but its list failed to load: the pick
+then stands, and the other provider's rows are never swapped in for it.)
+
+**Reasoning follows the model's reported capabilities, with no name tables.**
+The graph's `reasoning` string goes through `openrouter.toReasoningParam`'s
+allowlist first. A level sends `output_config.effort` when the model supports
+effort, and adaptive thinking when it supports that (budgeted thinking at
+2 048 / 4 096 / 8 192 tokens, under `max_tokens`, when that is all it has).
+**`off` never sends `thinking: {type: "disabled"}`**, because several current
+models reject it. It sends no `thinking`, plus `effort: "low"` where supported.
+On an always-thinking model, `off` therefore means least effort, not none; that
+is a `ponytail:` in `reasoningParams`. Unset sends nothing on the agent node.
+The chat asks for summarized adaptive thinking where it can, so its reasoning
+panel has text. If the capability lookup fails, neither field is sent.
+`max_tokens` is `min(16 000, the model's own cap)`, and the timeout is 180 s per
+agent-node call (thinking comes before the answer) and 600 s per chat stream.
+
+**New in-process state: the per-key model list.** OpenRouter's catalogue is
+public and cached once for everyone. Anthropic's `GET /v1/models` is
+authenticated, so `anthropic.ts` caches it per key: a sha256 of the key, never
+the key itself, with a 1 h TTL and a rejected fetch evicting itself. It is
+bounded at 1 000 keys (a `ponytail:`) and lives on `globalThis`. §4.6 lists it.
+Settings' `provider_status` still only checks the two secrets
+(`has_anthropic_key` / `set_anthropic_key` mirror the OpenRouter pair, with no
+upstream check of the key). `list_models` fetches each connected provider's list
+concurrently, each failing to an empty group on its own.
+
+**Deliberately left:**
+
+- The `saturn-agent` node's default model (`lib/agent.ts` `DEFAULT_MODEL`) and
+  the composer's fallback list (`FALLBACK_MODELS`) are still OpenRouter slugs.
+  An Anthropic-only account must give the node a model (wired or in config).
+  The composer never lists `FALLBACK_MODELS` to an Anthropic-only account; when
+  every connected list came back empty, the chat says "couldn't load models —
+  check your provider key in settings".
+- Anthropic rows list `outputModalities: ["text"]`, so `output=image` is not
+  offered for them. A custom `anthropic:` slug set to image output gets no image
+  and falls back to text.
+- An agent-node reply with more than `MAX_TOOL_CALLS_PER_TURN` tool calls is
+  trimmed by `runLoop`, but its `native` still names every `tool_use`.
+  `anthropic.toMessages` answers each call the loop dropped with a fixed
+  `is_error` result ("not run: over the per-turn tool-call cap"), so the replay
+  stays valid and identical on every later turn and keeps its thinking blocks;
+  `native` itself is never edited.

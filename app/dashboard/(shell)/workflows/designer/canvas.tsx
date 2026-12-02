@@ -206,9 +206,9 @@ export default function Canvas({
     // fixed origin of the in-flight edge drag (null when none) — drives the
     // honest per-port connectable highlighting; stable across the drag
     drag: PendingDrag | null;
-    // OpenRouter model slug → output modalities, for dynamicOptions fields
+    // model slug (any provider) → output modalities, for dynamicOptions fields
     modelModalities: Map<string, string[]>;
-    // OpenRouter model slug → reasoning capability, for the reasoning select
+    // model slug (any provider) → reasoning capability, for the reasoning select
     modelReasoning: Map<string, boolean>;
     // node id → live validation level ("error" wins over "warning"); a node not
     // in the map has no issue. Derived per node into a comparable-string

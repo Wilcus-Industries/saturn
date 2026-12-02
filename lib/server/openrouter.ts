@@ -1,9 +1,6 @@
 // The chat-completions client behind both the agent node (`chatComplete`) and
-// the Saturn Agent chat (`streamChat`). OpenAI-compatible wire format, so the
-// same two functions serve every provider in `providers.ts`: the model slug
-// picks the URL, timeout and body dialect, and nothing else here changes.
-// `listModels` below stays OpenRouter's own catalogue — Claude Code's is probed
-// in `providers.ts`.
+// the Saturn Agent chat (`streamChat`). OpenAI-compatible wire format, sent to
+// the OpenRouter row in `providers.ts`; `listModels` below is its catalogue.
 //
 // The wire-format function names never leave this module: a tool call comes
 // back decoded to `{entryId, toolName}` before any caller sees it. That decode
@@ -15,14 +12,13 @@
 // plan tiers and the platform key are all gone, so the key arrives as a
 // parameter (the caller reads it via secrets.ts) and nothing is metered.
 //
-// Every fetch here goes to a provider row's fixed origin — OpenRouter, or the
-// loopback Claude Code server that `resolve` only hands out under selfHosted —
-// never to a user-supplied URL, so none of them goes through assertPublicUrl.
+// Every fetch here goes to OpenRouter's fixed origin, never to a user-supplied
+// URL, so none of them goes through assertPublicUrl.
 
 import type { McpToolParam } from "@/lib/workflow";
 import type { ToolRef } from "@/lib/server/agent";
 import { netError } from "@/lib/server/http"; // never echoes the `Bearer` key
-import { OPENROUTER, resolve } from "@/lib/server/providers";
+import { OPENROUTER } from "@/lib/server/providers";
 
 /** Output cap per reply. Bounds what one turn can spend on the user's own key,
  *  and keeps a runaway generation from blowing the transcript budget the agent
@@ -60,7 +56,7 @@ export type ToolCall = { id: string; entryId: string; toolName: string; argument
  *  every call. */
 export type AgentMessage =
     | { role: "user"; content: string }
-    | { role: "assistant"; content: string; toolCalls: ToolCall[] }
+    | { role: "assistant"; content: string; toolCalls: ToolCall[]; native?: unknown }
     | { role: "tool"; toolCallId: string; content: string };
 
 export type WireToolCall = {
@@ -71,11 +67,16 @@ export type WireToolCall = {
 
 /** OpenAI-compatible message. Public because the Saturn Agent chat builds its
  *  own transcripts against `streamChat`. An empty `tool_calls` is dropped from
- *  the request body, never sent as `[]`. */
+ *  the request body, never sent as `[]`.
+ *
+ *  `native` (here, on `AgentMessage` and on `ChatResult`) is another provider's
+ *  own verbatim assistant content for that turn — Anthropic's thinking blocks
+ *  and their signatures, which must survive a tool loop byte-for-byte. It is
+ *  opaque: OpenRouter never sets it and never serializes it. */
 export type WireMessage =
     | { role: "system"; content: string }
     | { role: "user"; content: string }
-    | { role: "assistant"; content: string; tool_calls?: WireToolCall[] }
+    | { role: "assistant"; content: string; tool_calls?: WireToolCall[]; native?: unknown }
     | { role: "tool"; tool_call_id: string; content: string };
 
 export type WireToolDef = {
@@ -168,8 +169,14 @@ function requestBody(
 ): string {
     return JSON.stringify({
         model,
+        // an assistant turn is rebuilt key by key so an opaque `native` riding
+        // on it from another provider never reaches OpenRouter
         messages: messages.map((m) =>
-            m.role === "assistant" && !m.tool_calls?.length ? { role: m.role, content: m.content } : m,
+            m.role !== "assistant"
+                ? m
+                : m.tool_calls?.length
+                  ? { role: m.role, content: m.content, tool_calls: m.tool_calls }
+                  : { role: m.role, content: m.content },
         ),
         max_tokens: MAX_COMPLETION_TOKENS,
         ...(stream ? { stream: true } : {}),
@@ -222,14 +229,14 @@ export type ChatResult = {
     toolCalls: ToolCall[];
     /** generated images as `data:image/…` URLs, only on an image-output turn */
     images: string[];
+    /** the provider's verbatim assistant content (see `WireMessage`); unset here */
+    native?: unknown;
 };
 
-/** One chat-completions turn. The provider comes from the model slug, so the
- *  caller only has to hand over the matching key (`runner.modelKey`). Throws a
- *  user-renderable message for HTTP/decode failures and for a model calling a
+/** One chat-completions turn, on the user's own key (`runner.modelKey`). Throws
+ *  a user-renderable message for HTTP/decode failures and for a model calling a
  *  tool it wasn't given. */
 export async function chatComplete(apiKey: string, req: ChatRequest): Promise<ChatResult> {
-    const [provider, model] = resolve(req.model);
     const { defs, byWireName, wireNameOf } = buildToolDefs(req.tools);
 
     const wire: WireMessage[] = [{ role: "system", content: req.system }];
@@ -256,31 +263,22 @@ export async function chatComplete(apiKey: string, req: ChatRequest): Promise<Ch
         }
     }
 
-    const timeout = AbortSignal.timeout(provider.timeoutMs);
+    const timeout = AbortSignal.timeout(OPENROUTER.timeoutMs);
     let res: Response;
     try {
-        res = await fetch(provider.chatUrl, {
+        res = await fetch(OPENROUTER.chatUrl, {
             method: "POST",
             headers: headers(apiKey),
-            // `modalities` and `reasoning` are OpenRouter's own body keys; a
-            // provider without them gets neither, not an empty one
-            body: requestBody(
-                model,
-                wire,
-                false,
-                defs,
-                req.outputImage && provider.extras,
-                provider.extras ? toReasoningParam(req.reasoning) : null,
-            ),
+            body: requestBody(req.model, wire, false, defs, req.outputImage, toReasoningParam(req.reasoning)),
             redirect: "manual",
             signal: timeout,
         });
     } catch (e) {
-        throw new Error(transportError(e, timeout.aborted, provider.timeoutMs));
+        throw new Error(transportError(e, timeout.aborted, OPENROUTER.timeoutMs));
     }
     // a body that isn't JSON is simply absent
     const body: unknown = await res.json().catch(() => null);
-    if (!res.ok) throw new Error(modelError(body, res.status, provider.name));
+    if (!res.ok) throw new Error(modelError(body, res.status, OPENROUTER.name));
     return parseCompletion(body, byWireName);
 }
 
@@ -444,25 +442,16 @@ export async function streamChat(
     req: StreamRequest,
     onDelta: (d: Delta) => void,
 ): Promise<StreamToolCall[]> {
-    const [provider, model] = resolve(req.model);
     const wire: WireMessage[] = [{ role: "system", content: req.system }, ...req.messages];
     const deadline = AbortSignal.timeout(STREAM_DEADLINE_MS);
     const signal = req.signal ? AbortSignal.any([deadline, req.signal]) : deadline;
 
     let res: Response;
     try {
-        res = await fetch(provider.chatUrl, {
+        res = await fetch(OPENROUTER.chatUrl, {
             method: "POST",
             headers: headers(apiKey),
-            // `reasoning` is OpenRouter's own key — see `chatComplete`
-            body: requestBody(
-                model,
-                wire,
-                true,
-                req.tools,
-                false,
-                provider.extras ? toReasoningParam(req.reasoning) : null,
-            ),
+            body: requestBody(req.model, wire, true, req.tools, false, toReasoningParam(req.reasoning)),
             redirect: "manual",
             signal,
         });
@@ -472,7 +461,7 @@ export async function streamChat(
     }
     if (!res.ok || !res.body) {
         const body: unknown = await res.json().catch(() => null);
-        throw new Error(modelError(body, res.status, provider.name));
+        throw new Error(modelError(body, res.status, OPENROUTER.name));
     }
 
     const decoder = new SseDecoder();

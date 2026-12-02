@@ -35,7 +35,7 @@ there) and not hand-edited.
 | `workflow_run` | `user_id`, `workflow_id`, `trigger` (cron/manual/event), `status` (running/success/error), `error`, `log` (jsonb array of `ConsoleLine`), `started_at`/`finished_at`. Cascades from `workflow` |
 | `registry_entry` | the user's own node types, keyed `(user_id, id)` — see `docs/registry.md` |
 | `memory_item` | one row per memory, with a generated `tsvector` column under a GIN index; FK to its store `(user_id, entry_id)` |
-| `saturn_session` | Saturn Agent's chats: id, `user_id`, name (unique per user), `cwd`, timestamps |
+| `saturn_session` | Saturn Agent's chats: id, `user_id`, name (unique per user), timestamps |
 | `saturn_message` | one row per message: `session_id`, `role`, `content` (plain text), `parts` (jsonb, display only), `created_at`. Identity `id`, the ordering key. Cascades from `saturn_session` |
 | `github_cursor` | per-user, per-resource poll cursor + ETag — see `docs/integrations.md` |
 | `secret` | `(user_id, account)` → AES-256-GCM ciphertext — see `docs/registry.md` |
@@ -145,7 +145,7 @@ workflow row it selects, so a run can never land under a workflow its caller doe
 not own), builds `byKey` from the catalog, that user's registry and chats,
 captures a log capped at 300 lines × 2 000 chars, runs the interpreter, and
 persists status/error/log. Every side effect runs as `userId`: the registry, the
-variables, the model key, the MCP credentials.
+variables, the model provider's key, the MCP credentials.
 
 A run is an awaited async function on the server's one event loop. Console lines
 stream to the owner's tabs as `run-log` events while the walk proceeds, per-port

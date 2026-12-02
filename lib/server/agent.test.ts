@@ -92,6 +92,24 @@ describe("runLoop", () => {
         expect(blank.messages).toHaveLength(0);
     });
 
+    /** A provider's verbatim reply rides the transcript back to it; a turn
+     *  without one leaves no `native` key at all (the fixtures digest it). */
+    it("carries a turn's native content onto the transcript, and only then", async () => {
+        const native = [{ type: "thinking", thinking: "t", signature: "s" }];
+        let n = 0;
+        const model = async (): Promise<Turn> =>
+            n++ === 0
+                ? { content: "a", toolCalls: [{ id: "c1", entryId: "e", toolName: "t", arguments: "{}" }], image: null, native }
+                : n === 2
+                  ? { content: "b", toolCalls: [{ id: "c2", entryId: "e", toolName: "t", arguments: "{}" }], image: null }
+                  : { content: "done", toolCalls: [], image: null };
+        const req = request("m");
+        expect(await runLoop(req, "go", { mcpCalls: 0 }, () => {}, model, okTool, null)).toBe("done");
+        const assistants = req.messages.filter((m) => m.role === "assistant");
+        expect(assistants[0]).toEqual({ role: "assistant", content: "a", toolCalls: [expect.anything()], native });
+        expect("native" in assistants[1]).toBe(false);
+    });
+
     it("stops at its next check once the run is cancelled", async () => {
         const stop = new AbortController();
         const tool = async () => {

@@ -1,16 +1,17 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { DEFAULT_MODEL } from "@/lib/agent";
-import { ArrowUp, ChevronDown, CodeBranch, Folder, Stop } from "@/app/dashboard/icons";
+import { ANTHROPIC_MODEL_PREFIX, DEFAULT_MODEL } from "@/lib/agent";
+import { ArrowUp, ChevronDown, Stop } from "@/app/dashboard/icons";
 import ModelLogo from "@/app/dashboard/(shell)/workflows/designer/modelLogo";
-import { call } from "@/lib/ipc";
 import { getDraft, getSessionId, setDraft, subscribe } from "./agentChatStore";
 // type-only import — compile-erased, safe in a client component
 import type { ProviderModels } from "@/app/dashboard/(shell)/workflows/designer/designer";
 
-// shown when no provider is connected, or every fetch degraded to [] — the
-// selector still renders (the send would fail, and the chat says why above)
+// shown when no provider is connected, or OpenRouter is connected and every
+// fetch degraded to [] — the selector still renders (the chat says why above).
+// Never for an Anthropic-only account: these are OpenRouter slugs it cannot run
+// (`showFallback`).
 const FALLBACK_MODELS: ProviderModels[] = [
     {
         provider: "openrouter",
@@ -27,14 +28,11 @@ const FALLBACK_MODELS: ProviderModels[] = [
 const DEFAULT_EFFORT = "medium";
 const MAX_LISTED = 120;
 
-// empty-chat starters — one per thing the agent is actually for: authoring a
-// graph, acting on the working directory through run_command, and scheduling.
-// They prefill the box rather than send: the first two are worth a read before
-// they run, and the third names a schedule the user will want to change.
-const CWD_SUGGESTION = "Explain the code in my working directory";
+// empty-chat starters — authoring a graph, and scheduling. They prefill the box
+// rather than send: the first is worth a read before it runs, and the second
+// names a schedule the user will want to change.
 const SUGGESTIONS = [
     "Create a Discord bot workflow that connects Saturn Agent to a Discord bot",
-    CWD_SUGGESTION,
     "Build a workflow that runs every morning and sends me a summary",
 ];
 
@@ -51,21 +49,47 @@ const remember = (name: string, value: string) => {
 };
 
 // OpenRouter names read "Author: Model" — the trigger chip drops the author
-// (the logo already says who made it); list rows keep the full name
+// (the logo already says who made it); list rows keep the full name. Only for
+// display names: a raw slug goes through slugLabel instead, because an
+// Anthropic slug's own colon ("anthropic:claude-…") would read as an author.
 const shortName = (name: string) => name.replace(/^[^:]+:\s*/, "");
 
-// The last two segments identify a folder; the ancestors rarely do. Clipped
-// here rather than by CSS truncation, which eats the tail — the useful half —
-// and rather than by direction:rtl, which reorders the neutral leading "~/".
-// The title attribute carries the whole path either way.
-const shortPath = (path: string) => {
-    const parts = path.split("/");
-    return parts.length <= 3 ? path : `…/${parts.slice(-2).join("/")}`;
+// a slug shown as-is when no listed model matches it: the Anthropic prefix
+// comes off exactly once (the logo says who made it); any other slug is
+// shown whole, as before
+const slugLabel = (slug: string) =>
+    slug.startsWith(ANTHROPIC_MODEL_PREFIX) ? slug.slice(ANTHROPIC_MODEL_PREFIX.length) : slug;
+
+// what the chat actually runs on. The pick starts as DEFAULT_MODEL (an
+// OpenRouter slug) or whatever localStorage remembered, and neither may be
+// reachable: an Anthropic-only account, or a provider disconnected since.
+// Once the connected providers have listed at least one model and the pick is
+// in none of them, fall back to a listed model — the first Sonnet, else the
+// first row — so the trigger, the effort picker and the send all agree on a
+// model that can run. While the list is loading, or with nothing connected,
+// `models` holds no rows and the pick stands unchanged (the chat already says
+// "connect a model provider"). The pick also stands when its own provider is
+// connected but listed nothing (its catalogue fetch failed): the model may
+// well run, and swapping in the other provider's model would send the chat to
+// another provider on another key. Never written back: only an explicit pick
+// is remembered, so reconnecting a provider brings the old pick back.
+export const effectiveModel = (models: ProviderModels[], picked: string): string => {
+    const rows = models.flatMap((p) => p.models);
+    if (rows.length === 0 || rows.some((m) => m.id === picked)) return picked;
+    const own = picked.startsWith(ANTHROPIC_MODEL_PREFIX) ? "anthropic" : "openrouter";
+    if (models.some((p) => p.provider === own && p.models.length === 0)) return picked;
+    return (rows.find((m) => m.id.includes("sonnet")) ?? rows[0]).id;
 };
 
-// composer for the Agent chat — owns the model + reasoning selectors, the
-// working-directory chip, and hands the message text up via onSend; the parent
-// (agentChat.tsx) owns the transcript
+// whether the picker lists FALLBACK_MODELS: only when nothing listed a row,
+// and only for no providers at all or an OpenRouter connection — an
+// Anthropic-only account whose list failed gets an empty picker instead
+export const showFallback = (models: ProviderModels[]): boolean =>
+    !models.some((p) => p.models.length > 0) &&
+    (models.length === 0 || models.some((p) => p.provider === "openrouter"));
+
+// composer for the Agent chat — owns the model + reasoning selectors and hands
+// the message text up via onSend; the parent (agentChat.tsx) owns the transcript
 export default function AgentComposer({
     models,
     onSend,
@@ -95,76 +119,15 @@ export default function AgentComposer({
     const textareaRef = useRef<HTMLTextAreaElement>(null);
     const pickersRef = useRef<HTMLDivElement>(null);
 
-    // the working directory is per SESSION, not a localStorage pref like the two
-    // above: it is where run_command starts and the tree the model is told to
-    // work in, so it belongs to the conversation that will act in it. Read from
-    // the store rather than taken as a prop — agentChat.tsx does not carry the
-    // id, and both of its mount points already share this module state.
+    // read from the store rather than taken as a prop — agentChat.tsx does not
+    // carry the id, and both of its mount points already share this module state
     const sessionId = useSyncExternalStore(subscribe, getSessionId, () => "");
-    // only a self-hosted server has a shell, so only it has a working directory:
-    // hosted, the chip, the branch line and the cwd starter are not rendered at all
-    const [selfHosted, setSelfHosted] = useState(false);
-    const [cwd, setCwd] = useState("");
-    const [cwdError, setCwdError] = useState("");
-    // the path being typed while the chip is an input; null when it is a chip
-    const [cwdDraft, setCwdDraft] = useState<string | null>(null);
-    // the branch in that directory, or "" when it is not a repository. Two
-    // worktrees of one repo clip to nearly the same path in the chip above, and
-    // this is what tells them apart.
-    const [branch, setBranch] = useState("");
 
-    // swap in the new chat's draft. Not merged with the cwd effect below: that
-    // one bails on a blank session and this still has to clear the box.
+    // swap in the new chat's draft
     useEffect(() => {
         /* eslint-disable-next-line react-hooks/set-state-in-effect -- the draft belongs to a session id that is only known after mount */
         setValue(getDraft());
     }, [sessionId]);
-
-    useEffect(() => {
-        let live = true;
-        void call<{ selfHosted: boolean }>("server_info").then(
-            (info) => void (live && setSelfHosted(info.selfHosted)),
-            () => {}, // no answer reads as hosted: the safe side to hide on
-        );
-        return () => void (live = false);
-    }, []);
-
-    useEffect(() => {
-        if (!sessionId || !selfHosted) return;
-        let live = true;
-        void call<string>("saturn_cwd", { sessionId })
-            .then((d) => void (live && setCwd(d)))
-            // a directory that will not resolve is the chip's own problem to
-            // show, not a reason to break the composer
-            .catch(() => void (live && setCwd("")));
-        // same trip, same guard: a missing branch just means no line
-        void call<string>("saturn_branch", { sessionId })
-            .then((b) => void (live && setBranch(b)))
-            .catch(() => void (live && setBranch("")));
-        return () => void (live = false);
-    }, [sessionId, selfHosted]);
-
-    // picking a directory is typing a path on the server: the chip becomes an
-    // input, Enter saves, Escape or leaving it cancels. The server resolves and
-    // checks the path, so a bad one comes back as the chip's error.
-    const editCwd = () => {
-        // the chip lives inside pickersRef, so the outside-click dismissal does
-        // not fire for it — close the popovers here instead
-        setOpen(false);
-        setEffortOpen(false);
-        setCwdError("");
-        setCwdDraft(cwd);
-    };
-    const saveCwd = async (path: string) => {
-        setCwdDraft(null);
-        try {
-            await call("saturn_set_cwd", { sessionId, cwd: path });
-            setCwd(await call<string>("saturn_cwd", { sessionId }));
-            setBranch(await call<string>("saturn_branch", { sessionId }));
-        } catch (err) {
-            setCwdError(err instanceof Error ? err.message : "could not set the directory");
-        }
-    };
 
     // the saved pick. Deliberately a mount effect rather than a lazy useState
     // initializer: this page is also rendered on the server, so reading
@@ -195,15 +158,16 @@ export default function AgentComposer({
         return () => document.removeEventListener("pointerdown", onDown);
     }, [open, effortOpen]);
 
-    const all = models.some((p) => p.models.length > 0) ? models : FALLBACK_MODELS;
+    const all = showFallback(models) ? FALLBACK_MODELS : models;
+    // `model` is the pick; `current` is what is shown and sent (effectiveModel)
+    const current = useMemo(() => effectiveModel(models, model), [models, model]);
     const selected = useMemo(
-        () => all.flatMap((p) => p.models).find((m) => m.id === model),
-        [all, model],
+        () => all.flatMap((p) => p.models).find((m) => m.id === current),
+        [all, current],
     );
 
-    // search and the MAX_LISTED cut both run PER PROVIDER — one flat slice would
-    // let OpenRouter's hundreds of rows push Claude Code's section off entirely.
-    // A group that matches nothing is dropped, so no bare heading ever renders.
+    // search and the MAX_LISTED cut both run PER PROVIDER. A group that matches
+    // nothing is dropped, so no bare heading ever renders.
     const listed = useMemo(() => {
         const needle = q.trim().toLowerCase();
         const hits = all.map((p) => ({
@@ -239,7 +203,7 @@ export default function AgentComposer({
 
     function submit() {
         if (empty || streaming) return;
-        onSend(value.trim(), model, reasoning);
+        onSend(value.trim(), current, reasoning);
         write("");
     }
 
@@ -290,7 +254,7 @@ export default function AgentComposer({
                 and focuses it; the send is still the user's. */}
             {suggest && (
                 <div className={"flex flex-col gap-1.5 " + suggest}>
-                    {SUGGESTIONS.filter((s) => selfHosted || s !== CWD_SUGGESTION).map((s) => (
+                    {SUGGESTIONS.map((s) => (
                         <button
                             key={s}
                             type={"button"}
@@ -356,7 +320,7 @@ export default function AgentComposer({
                         type={"button"}
                         aria-haspopup={"listbox"}
                         aria-expanded={open}
-                        title={model}
+                        title={current}
                         onClick={() => {
                             setOpen((o) => !o);
                             setEffortOpen(false);
@@ -367,9 +331,9 @@ export default function AgentComposer({
                             (open ? "text-foreground" : "")
                         }
                     >
-                        <span className={"whitespace-nowrap"}>{shortName(selected?.name ?? model)}</span>
+                        <span className={"whitespace-nowrap"}>{selected ? shortName(selected.name) : slugLabel(current)}</span>
                         <span className={"shrink-0 overflow-hidden rounded-full"}>
-                            <ModelLogo slug={model} name={selected?.name ?? model} size={16} />
+                            <ModelLogo slug={current} name={selected?.name ?? current} size={16} />
                         </span>
                         <ChevronDown
                             aria-hidden
@@ -424,14 +388,14 @@ export default function AgentComposer({
                                                     key={m.id}
                                                     type={"button"}
                                                     role={"option"}
-                                                    aria-selected={m.id === model}
+                                                    aria-selected={m.id === current}
                                                     title={m.id}
                                                     onClick={() => pick(m.id)}
                                                     className={
                                                         "flex w-full cursor-pointer items-center gap-2 rounded-lg " +
                                                         "px-2 py-1.5 text-left font-mono text-xs transition-colors " +
                                                         "hover:bg-foreground/10 " +
-                                                        (m.id === model ? "bg-foreground/10" : "")
+                                                        (m.id === current ? "bg-foreground/10" : "")
                                                     }
                                                 >
                                                     <span className={"min-w-0 flex-1 truncate"}>
@@ -448,7 +412,7 @@ export default function AgentComposer({
                                     ))}
                                     {listed.groups.length === 0 && (
                                         <p className={"p-2 font-mono text-xs text-gray-400"}>
-                                            no models match &quot;{q}&quot;
+                                            {q.trim() ? <>no models match &quot;{q}&quot;</> : "couldn't load models"}
                                         </p>
                                     )}
                                     {listed.more > 0 && (
@@ -564,57 +528,9 @@ export default function AgentComposer({
                         </div>
                     )}
 
-                    {/* working directory — same row as the model and effort chips,
-                        pushed to the far right so it sits under the send button.
-                        `ml-auto` is what does that; nothing else in the row grows,
-                        and hosted an empty spacer holds the send button there. */}
-                    {!selfHosted ? (
-                        <span aria-hidden className={"ml-auto"} />
-                    ) : cwdDraft !== null ? (
-                        <label
-                            className={
-                                "ml-auto flex min-w-0 items-center gap-1.5 rounded-lg bg-foreground/5 " +
-                                "px-2 py-1 font-mono text-xs text-foreground"
-                            }
-                        >
-                            <Folder aria-hidden className={"h-3 w-3 shrink-0"} />
-                            <input
-                                autoFocus
-                                value={cwdDraft}
-                                placeholder={"/absolute/path or ~/path"}
-                                aria-label={"Working directory on the server — Enter to save, Escape to cancel"}
-                                onChange={(e) => setCwdDraft(e.target.value)}
-                                onBlur={() => setCwdDraft(null)}
-                                onKeyDown={(e) => {
-                                    // Enter here must not submit the message form
-                                    if (e.key === "Enter") {
-                                        e.preventDefault();
-                                        void saveCwd(cwdDraft);
-                                    } else if (e.key === "Escape") {
-                                        setCwdDraft(null);
-                                    }
-                                }}
-                                className={"w-48 min-w-0 bg-transparent outline-none placeholder:text-gray-400"}
-                            />
-                        </label>
-                    ) : (
-                        <button
-                            type={"button"}
-                            onClick={editCwd}
-                            disabled={!sessionId}
-                            title={cwdError || `${cwd || "…"} — click to change the directory`}
-                            aria-label={`Working directory: ${cwd || "loading"}. ${cwdError ? `${cwdError}. ` : ""}Click to change it.`}
-                            className={
-                                "ml-auto flex min-w-0 cursor-pointer items-center gap-1.5 rounded-lg px-2 py-1 " +
-                                "font-mono text-xs transition-colors hover:bg-foreground/5 hover:text-foreground " +
-                                "disabled:cursor-default disabled:opacity-40 " +
-                                (cwdError ? "text-red-400" : "text-gray-400")
-                            }
-                        >
-                            <Folder aria-hidden className={"h-3 w-3 shrink-0"} />
-                            <span className={"truncate"}>{cwd ? shortPath(cwd) : "…"}</span>
-                        </button>
-                    )}
+                    {/* nothing else in the row grows: this spacer is what holds
+                        the send button at the far right */}
+                    <span aria-hidden className={"ml-auto"} />
                     {streaming ? (
                         <button
                             type={"button"}
@@ -644,20 +560,6 @@ export default function AgentComposer({
                 </div>
             </div>
 
-            {/* the branch in that directory, subordinate to the chip above it —
-                a line the eye skips until it needs it. Absent entirely outside a
-                repository rather than shown empty: there is nothing to say. */}
-            {selfHosted && branch && (
-                <div
-                    className={
-                        "-mt-1 flex min-w-0 items-center justify-end gap-1.5 px-1 " +
-                        "font-mono text-[10px] text-gray-400"
-                    }
-                >
-                    <CodeBranch aria-hidden className={"h-2.5 w-2.5 shrink-0"} />
-                    <span className={"truncate"}>{branch}</span>
-                </div>
-            )}
         </form>
     );
 }

@@ -18,7 +18,7 @@ import type { SessionRow } from "./sessionPicker";
 /// freshly created chat — the creator selects it immediately, before the refetch
 /// lands, so an effect that also fired on the switch found the new id missing
 /// from the stale list and threw the user back to `sessions[0]`. Put `sessionId`
-/// back in the deps and `+ new chat` stops moving anywhere.
+/// back in the deps and the new-chat button stops moving anywhere.
 export function useEnsureSession(sessions: SessionRow[] | undefined, reload: () => void) {
     useEffect(() => {
         if (!sessions) return;

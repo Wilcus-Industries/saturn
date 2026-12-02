@@ -495,9 +495,8 @@ export async function saveMcpServer(
     name = requiredName(name);
     serverUrl = serverUrl.trim();
     // The scheme-only policy the MCP client applies at fetch time. Sync and
-    // resolver-free — a save must not block on DNS, and a self-hosted
-    // `http://127.0.0.1:8765/mcp` must store whether or not anything is listening
-    // yet. The hosted DNS guard (`assertPublicUrl`) runs at every fetch in
+    // resolver-free — a save must not block on DNS. The egress guard
+    // (`assertPublicUrl`) runs at every fetch in
     // `mcp.ts`, because a name that was public at save time can point elsewhere
     // by the time it is called.
     parseRequestUrl(serverUrl);
@@ -665,15 +664,13 @@ export async function setMcpTools(userId: string, id: string, tools: McpTool[]):
  * Saturn Agent's own builtin grants — the same stored allowlist an MCP entry
  * carries, on the seeded `saturn` row. Still through `updateEntry` so the kind
  * guard and `updated_at` cannot be skipped; the row is read first so nothing
- * else in the blob is dropped on the way through. `run_command`'s working
- * directory is deliberately NOT here — it is per chat session.
+ * else in the blob is dropped on the way through.
  */
 export async function setSaturnTools(userId: string, tools: McpTool[]): Promise<void> {
     const config = await readConfig(userId, TOOLS_ID, "saturn");
     if (!config) throw new Error("Not found");
     // Stored through the same merge every read takes: a name that is no builtin
-    // HERE is dropped, so a hosted save cannot park a `run_command` grant that
-    // would wake if the operator later turned self-hosting on.
+    // is dropped, so a save cannot park a grant for a tool that does not exist.
     await updateEntry(userId, TOOLS_ID, "saturn", null, null, null, { ...config, tools: mergeSaturnTools(tools) });
 }
 

@@ -123,7 +123,7 @@ Cyan, toolbox section "agents". An LLM loop, fully **port-driven**:
 
 | port | kind | notes |
 |---|---|---|
-| `prompt`, `system`, `model` | value in | usually fed by string/model nodes; the slug also picks the provider (see below) |
+| `prompt`, `system`, `model` | value in | usually fed by string/model nodes |
 | `tools` | value in, multi, accepts `tool` | mcp chip outputs |
 | `skills` | value in, multi, accepts `skill` | skill chip outputs |
 | `memory` | value in, **single**, accepts `memory` | one store per agent; a second edge replaces the first |
@@ -144,12 +144,10 @@ same memo-safe pattern as `overriddenIds`.
 `reasoning` threads through as a raw string; `openrouter.toReasoningParam`
 allowlists it against `REASONING_MODES` and maps it to OpenRouter's `reasoning`
 param (`off` → `{enabled:false}`, a level → `{effort}`, blank or invalid →
-omitted). It is dropped entirely for `output=image`, which is single-turn, and
-dropped again for any provider whose `extras` flag is false — `reasoning` and
-`modalities` are OpenRouter's own body keys, so a Claude Code call sends neither
-rather than an empty one. Claude Code's model rows report
-`supportsReasoning: false`, so the select locks to `off` on its own before that
-ever matters.
+omitted). For an `anthropic:` model, `anthropic.reasoningParams` maps the same
+allowlisted value onto what that model reports it supports (`output_config.effort`,
+adaptive or budgeted thinking); `off` sends no `thinking` and the lowest effort,
+never `{type:"disabled"}` (`docs/open-decisions.md` §4.13). It is dropped entirely for `output=image`, which is single-turn.
 
 `output=image` sends `modalities: ["image","text"]`, drops tool grants with a
 console warning (image models don't accept `tools`), and puts the first returned
@@ -161,26 +159,19 @@ image returned → warn and fall back to text.
 
 One static node type (`model`, rose), rendering as a 54px circle with the
 company's logo inside (`modelLogo.tsx` maps the slug's author segment to an apex
-domain and then to a Google s2 favicon, with a robot fallback; a `claude-code/`
-slug has no domain to look up, a loopback server being in nobody's favicon index,
-so it short-circuits to `providerLogos.tsx`, which serves the provider marks from
-`public/provider_logos/`). The toolbox's per-model chips just prefill
+domain — an `anthropic:` slug, which has none, to anthropic.com — and then to a
+Google s2 favicon, with a robot fallback). The toolbox's
+per-model chips just prefill
 `config.model` on spawn, so **graphs never reference per-model keys** that would
 vanish with the list.
 
-**The slug is also the routing key.** `list_models` returns one group per
-connected provider (`{provider, label, models}`, the provider's own `id`/`name`;
-a provider that isn't connected is absent from the array, so no client re-derives
-the prefix), and Claude Code's rows arrive already prefixed — `claude-code/opus`.
-`providers.resolve` strips that prefix exactly once at send time, so
-`claude-code/a/b` goes on the wire as `a/b`, and a bare slug is OpenRouter's.
-`validModelId` already permitted `/`, so nothing about the node, the graph JSON or
-the fixtures changed to allow it. Claude Code exists only on a self-hosted server:
-hosted, it is absent from `list_models` and a graph naming a `claude-code/` slug
-fails at run time with "Claude Code models are not available on this server".
-Its rows carry `outputModalities: ["text"]` and `supportsReasoning: false`, which
-is what locks the agent node's two selects; both are constants because
-`/v1/models` reports neither. A preset-spawned node carries
+**The slug names its provider.** An `anthropic:<id>` slug runs on the Anthropic
+API with the prefix stripped exactly once; every other slug goes to OpenRouter
+exactly as stored (`providers.resolveModel`). `list_models` returns one group per
+connected provider (`{provider, label, models}`, the provider's own `id`/`name`,
+OpenRouter first; a provider that isn't connected is absent from the array), and
+Anthropic rows already carry the prefix. A row's `outputModalities` and `supportsReasoning` are
+what lock the agent node's two selects. A preset-spawned node carries
 `config.preset = "1"` and shows a read-only name; a blank one keeps an editable
 slug input.
 
@@ -193,15 +184,16 @@ Entirely server-side. `lib/server/agent.ts` holds the graph semantics (the
 loop, the caps, grant resolution) with the model turn and the tool call injected
 as parameters, which is what lets the golden fixtures exercise it against frozen
 transcripts with nothing on the network. `runner.ts` wires the real clients
-(`executeAgentTurn`, `executeTool`): `openrouter.chatComplete`, `mcp.callTool`,
-`memory.executeMemoryTool` — each as the run's owner, with that user's registry,
-key and secrets.
+(`executeAgentTurn`, `executeTool`): `models.chatComplete` (OpenRouter or
+Anthropic, by the slug's provider), `mcp.callTool`, `memory.executeMemoryTool` —
+each as the run's owner, with that user's registry, provider key and secrets.
 
 Grants are **re-resolved against the registry on every request** — `enabled` and
 `canCallTool` are re-checked, and a mismatch rejects. Skills are injected by id,
 server-side: the client never sends instruction text.
 
-Wire-format tool names never leave `openrouter.ts`. A tool call comes back
+Wire-format tool names never leave the two client modules (`openrouter.ts`,
+`anthropic.ts`). A tool call comes back
 decoded to `{entryId, toolName}` before any caller sees it, and that decode
 (`byWireName`) is also the allowlist that stops a model naming a tool it was
 never granted.
@@ -272,8 +264,8 @@ the next run would re-send.
 ### The `saturn-agent` node
 
 The `agent` node's shape in its own black `gateway` category, but it **is** Saturn
-Agent: Saturn's own system prompt, its builtin tools (17 hosted, 18
-self-hosted — less the two `nested` drops below) and its one memory store. No
+Agent: Saturn's own system prompt, its builtin tools (17, less the two
+`nested` drops below) and its one memory store. No
 `system` port and no grant ports beyond the chat it runs in — that is the point. A
 custom prompt would make it an `agent` node with extra steps.
 
@@ -304,7 +296,9 @@ an unknown one. One difference — `resolveAgentModelSlug` falls back to
 port here means the default rather than "no model", and without that the select
 would lock on a node that will in fact run on a reasoning-capable model. The mode
 threads through `SaturnTurn.reasoning` to `TurnRequest`; `openrouter.toReasoningParam`
-is the allowlist, so a blank or unknown value simply omits the parameter.
+is the allowlist for both providers, so a blank or unknown value simply omits the
+parameter. `DEFAULT_MODEL` is an OpenRouter slug, so on an Anthropic-only account
+this node needs a model wired in or set in its config.
 
 Both defaults live in the interpreter's `execSaturn` rather than in the injected
 effect, so the golden fixture pins them — `fixtures/cases/saturn-agent.json`'s
@@ -334,12 +328,7 @@ against, because a model can name a tool it was never offered. `run_workflow` is
 the recursion guard: a workflow run cannot start another workflow run.
 `rename_chat` is the binding guard: the node get-or-creates its session by NAME,
 so a turn that renamed its own chat would leave the next run building a fresh
-empty one under the old name. `run_command` (self-hosted only) is deliberately
-NOT dropped — a shell command cannot recurse, and the user's grant applies
-identically whether a person or a node asked. It is worth knowing what that
-means with no sandbox (`docs/open-decisions.md` §1.7): a `saturn-agent` node
-granted read+write runs shell commands as the server's OS user on a cron
-schedule, with nobody watching. Everything else, memory included, is the chat's
+empty one under the old name. Everything else, memory included, is the chat's
 surface exactly, including the user's own off / read / read+write grants
 (`docs/registry.md`, kind `saturn`).
 
@@ -350,12 +339,6 @@ the stream with a `u` frame — the user echo the composer would have made — a
 claims the chat first (`saturn.claimTurn`): one turn per chat, or two replies interleave into one
 assistant row. A chat already streaming refuses the node, and the run fails with
 that message rather than corrupting what is on screen.
-
-Self-hosted, because the node binds a session, it inherits **that session's
-working directory** — `run_command` in a headless run starts where the same
-chat's composer says it does, and picks up the same `CLAUDE.md`. A node bound to
-a session nobody has pointed anywhere runs in `$HOME`, which is the chat default,
-not a node-specific one. Hosted, there is no directory and no shell.
 
 It renders with **zero designer code**: `geometry.ts`'s `isAgentEntry` matches
 `saturn` and `gateway` alike, so the horizontal layout, the left-edge flow in, the
@@ -393,6 +376,7 @@ are server-only constants in the module named.
 | `MAX_SYSTEM_PROMPT` | 8 192 | `runner.ts` |
 | `MAX_TOOL_INPUT` | 65 536 | `runner.ts` — the model writes this blob, so it is bounded before parsing |
 | `MAX_COMPLETION_TOKENS` | 8 192 | `openrouter.ts` |
+| `MAX_OUTPUT_TOKENS` | 16 000 | `anthropic.ts` — thinking included, clamped to the model's own `max_tokens` |
 | `MAX_IMAGE_DATA_URL` | 4 MiB | `runner.ts` |
 | `MAX_MEMORY_ITEMS` / `MAX_MEMORY_CONTENT` | 2 000 / 2 000 | `memory.ts` — items per store, chars per item |
 

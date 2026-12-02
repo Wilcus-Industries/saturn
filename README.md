@@ -37,7 +37,7 @@ yours alone.
 ### Agent
 - Saturn Agent: a streaming chat that reads, builds, validates and runs your workflows, and calls your MCP servers directly.
 - Persistent memory with full-text search — no embedding call, no extra key.
-- 300+ models via OpenRouter, with your own key. Self-hosted, also Claude Code through a local server.
+- 300+ models via OpenRouter, and Claude models straight from the Anthropic API, each with your own key.
 
 ### Automations
 - No-code, event-driven workflows on a visual canvas: schedules, Discord mentions, Telegram messages, GitHub pushes/issues/PRs/releases/stars, and inbound webhooks.
@@ -58,8 +58,11 @@ npm run dev                         # http://localhost:3000
 
 In `.env.local`, set `SATURN_SECRET_KEY` and `BETTER_AUTH_SECRET` to fresh
 values (`openssl rand -base64 32` each) and keep
-`BETTER_AUTH_URL=http://localhost:3000`. Open the app, create an account, and add
-an OpenRouter key in Settings → Models.
+`BETTER_AUTH_URL=http://localhost:3000`. Sign-in is Google only, so also set
+`GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` from a Google Cloud OAuth client
+(type "Web application") whose authorized redirect URI is
+`http://localhost:3000/api/auth/callback/google`. Open the app, continue with
+Google, and add an OpenRouter or Anthropic API key in Settings → Models.
 
 `npm test` runs the test suite against a separate `saturn_test` database (it
 migrates it itself); `npm run lint` and `npx tsc --noEmit -p .` are the static
@@ -87,8 +90,7 @@ Environment (every variable, with comments, is in [`.env.example`](.env.example)
 | `SATURN_SECRET_KEY` | 32 bytes, hex or base64. Encrypts every stored secret — back it up; changing or losing it makes them unreadable |
 | `BETTER_AUTH_SECRET` | signs sessions |
 | `BETTER_AUTH_URL` | **the public origin** users reach, e.g. `https://saturn.example.com`, no trailing slash. Cross-origin RPC calls are refused against it, and OAuth redirects and webhook URLs are built from it |
-| `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET`, `GITHUB_CLIENT_ID` / `GITHUB_CLIENT_SECRET` | optional social sign-in; callback `<BETTER_AUTH_URL>/api/auth/callback/<google\|github>` |
-| `SATURN_SELF_HOSTED` | leave unset on a server strangers can sign up to — see below |
+| `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | Google sign-in, **the only way in** — without both, nobody can sign in. Authorized redirect URI: `<BETTER_AUTH_URL>/api/auth/callback/google` |
 
 Put it behind a TLS-terminating reverse proxy and serve it over https only (the
 app sends HSTS). The event stream is Server-Sent Events on `/api/events`:
@@ -96,22 +98,15 @@ the proxy must not buffer it (the app sends `X-Accel-Buffering: no` for nginx) a
 its idle timeout must exceed the 25s heartbeat. `/api/hooks/*` must be publicly
 reachable for workflow webhooks to work.
 
-## Self-hosted, single-owner mode
+## What an account can reach
 
-`SATURN_SELF_HOSTED=1` declares that you trust every account with the machine
-Saturn runs on. It turns on what a shared server must not offer:
-
-- the `run_command` shell tool and a per-chat working directory — commands run as
-  the server's OS user, with **no sandbox** (the tool ships off; you grant it in
-  Settings);
-- Claude Code as a model provider, through a local
-  [claude-code-openai-server](https://github.com/schmarta/claude-code-openai-server)
-  on `127.0.0.1:8787`;
-- workflow and MCP requests to private-network and loopback addresses (Ollama, a
-  NAS, a local MCP CLI).
-
-And it **closes sign-up once the first account exists**: that account owns the
-instance. Run it on a machine you would hand that account a shell on.
+Every account is treated as untrusted, and there is no mode that changes it.
+Saturn Agent has no shell and no file access: its tools act on the account's own
+workflows, registry and memory, and call the MCP servers that account
+registered. Workflow and MCP requests go to public addresses only — loopback,
+private-network and cloud-metadata addresses are refused on every hop, so a
+workflow cannot reach whatever else runs beside the server. Models come from
+OpenRouter or the Anthropic API, on the account's own keys.
 
 ## License
 

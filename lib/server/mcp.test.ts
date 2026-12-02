@@ -1,8 +1,7 @@
 import { createServer, type IncomingMessage, type ServerResponse, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { env } from "@/lib/server/env";
-import { parseRequestUrl } from "@/lib/server/http";
+import { egress, parseRequestUrl } from "@/lib/server/http";
 import {
     beginAuthorize,
     buildAuthorizeUrl,
@@ -65,8 +64,8 @@ afterEach(() => {
 });
 
 describe("mcp (pure)", () => {
-    /** A locally-served MCP endpoint is normal when self-hosted, so the only
-     *  shape the scheme check refuses is a non-http scheme. */
+    /** The scheme check is the save-time layer: it refuses only a non-http
+     *  scheme, and leaves private addresses to the egress guard at fetch time. */
     it("the scheme check refuses only non-http schemes", () => {
         for (const ok of [
             "http://127.0.0.1:8765/mcp",
@@ -220,11 +219,11 @@ describe("mcp (pure)", () => {
     });
 });
 
-describe("mcp (self-hosted: local servers)", () => {
+describe("mcp (against a loopback server, egress seam on)", () => {
     beforeEach(() => {
-        env.selfHosted = true;
+        egress.allowPrivateForTests = true;
         return () => {
-            env.selfHosted = false;
+            egress.allowPrivateForTests = false;
         };
     });
 

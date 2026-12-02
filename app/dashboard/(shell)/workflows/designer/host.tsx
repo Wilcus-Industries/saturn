@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useRef, useSyncExternalStore } from "react";
 import type { SessionRow } from "@/app/dashboard/(shell)/agent/sessionPicker";
 import { call, ErrorNote, Loading, useAsync } from "@/lib/ipc";
 import { buildUserCatalog, type RegistryEntryRow, sessionEntry, UUID_RE } from "@/lib/registry";
@@ -30,27 +30,36 @@ export default function DesignerHost({ hidden }: { hidden: boolean }) {
         if (!UUID_RE.test(id)) throw new Error("no such workflow");
         // user-registered mcp servers/skills/memory/variables join the static
         // catalog as nodes; everything the page needs rides one fan-out
-        const [workflow, registry, sessions, models, githubLinked, server] = await Promise.all([
+        const [workflow, registry, sessions, githubLinked] = await Promise.all([
             call<Workflow>("get_workflow", { id }),
             call<RegistryEntryRow[]>("list_registry"),
             // chats are not registry rows but they are catalog entries — the
             // chip that grants an agent a persistent conversation
             call<SessionRow[]>("saturn_list_sessions"),
-            // one entry per connected provider; [] = nothing connected (the
-            // toolbox hints at settings), an entry with no models = fetch failed
-            call<ProviderModels[]>("list_models"),
             call<boolean>("has_github_pat"),
-            // a hosted server has no local model providers — the toolbox must
-            // not tell the user to start one
-            call<{ selfHosted: boolean }>("server_info"),
         ]);
-        return { workflow, registry, sessions, models, githubLinked, selfHosted: server.selfHosted };
+        return { workflow, registry, sessions, githubLinked };
     }, [id]);
 
     // live:false — a background cron run firing `data-changed` would hand the
     // designer a fresh userCatalog array mid-edit, breaking every memoized
     // Node's props for nothing. Registry edits here refetch explicitly (reload).
     const { data, error, loading, reload } = useAsync(load, { live: false });
+
+    // the models ride their own fetch: a key connected or cleared in Settings
+    // changes them while this designer sits hidden, so they are refetched each
+    // time it is shown again. Only they — refetching the fan-out above would
+    // hand every memoized Node a fresh userCatalog on each tab switch.
+    // One entry per connected provider; [] = nothing connected (the toolbox
+    // hints at settings), an entry with no models = fetch failed.
+    const loadModels = useCallback(() => call<ProviderModels[]>("list_models"), []);
+    const models = useAsync(loadModels, { live: false });
+    const reloadModels = models.reload;
+    const wasHidden = useRef(hidden);
+    useEffect(() => {
+        if (wasHidden.current && !hidden) reloadModels();
+        wasHidden.current = hidden;
+    }, [hidden, reloadModels]);
 
     // nonce 0 is "never opened in this window", the only state where there is no
     // designer at all — so a user who never visits one pays nothing. A close
@@ -61,9 +70,9 @@ export default function DesignerHost({ hidden }: { hidden: boolean }) {
         // `hidden` wins over the flex classes, so this is display:none when
         // another tab is showing and a full-height column slot when it isn't.
         <div className={hidden ? "hidden" : "flex min-h-0 flex-1 flex-col"}>
-            {loading || error || !data ? (
+            {loading || models.loading || error || !data ? (
                 <div className={"flex flex-1 items-center justify-center"}>
-                    {loading ? (
+                    {loading || models.loading ? (
                         <Loading what={"loading designer"} />
                     ) : (
                         <ErrorNote error={error ?? "no such workflow"} retry={reload} />
@@ -94,9 +103,8 @@ export default function DesignerHost({ hidden }: { hidden: boolean }) {
                             hasValue: r.has_token,
                             value: r.value,
                         }))}
-                    models={data.models}
+                    models={models.data ?? []}
                     githubLinked={data.githubLinked}
-                    selfHosted={data.selfHosted}
                     onRegistryChange={reload}
                 />
             )}

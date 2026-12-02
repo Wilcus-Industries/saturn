@@ -79,6 +79,7 @@ describe("secrets", () => {
     it("account scheme is stable and unambiguous", () => {
         const id = "3f1a2b4c-0000-4000-8000-000000000001";
         expect(Secret.OpenRouterKey.account()).toBe("openrouter-key");
+        expect(Secret.AnthropicKey.account()).toBe("anthropic-key");
         expect(Secret.GithubPat.account()).toBe("github-pat");
         expect(Secret.McpToken(id).account()).toBe(`mcp-token:${id}`);
         expect(Secret.McpOauth(id).account()).toBe(`mcp-oauth:${id}`);
@@ -98,6 +99,7 @@ describe("secrets", () => {
         // neighbours that must survive
         await set(u, Secret.Variable("other"), "keep", false);
         await set(u, Secret.OpenRouterKey, "sk", false);
+        await set(u, Secret.AnthropicKey, "sk-ant", false);
 
         await deleteEntrySecrets(u, id);
 
@@ -106,6 +108,7 @@ describe("secrets", () => {
         expect(await has(u, Secret.Variable(id))).toBe(false);
         expect(await has(u, Secret.Variable("other"))).toBe(true);
         expect(await has(u, Secret.OpenRouterKey)).toBe(true);
+        expect(await has(u, Secret.AnthropicKey)).toBe(true); // user-level, never swept
         // idempotent: sweeping an already-swept entry is not an error
         await deleteEntrySecrets(u, id);
     });

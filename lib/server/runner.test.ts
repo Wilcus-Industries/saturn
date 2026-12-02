@@ -1,11 +1,12 @@
 import { createServer, type RequestListener } from "node:http";
 import type { AddressInfo } from "node:net";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { cronMatches } from "@/lib/cron";
 import type { Request, Turn } from "@/lib/server/agent";
 import { subscribe } from "@/lib/server/bus";
 import { db } from "@/lib/server/db";
-import { env } from "@/lib/server/env";
+import { egress } from "@/lib/server/http";
+import { ANTHROPIC, OPENROUTER } from "@/lib/server/providers";
 import { saveEntry, saveMcpServer, saveVariable } from "@/lib/server/registry";
 import {
     executeAgentTurn,
@@ -25,11 +26,11 @@ import { testUser } from "@/lib/server/testing";
 const T = 1_700_000_100_000;
 
 afterEach(() => {
-    env.selfHosted = false;
+    egress.allowPrivateForTests = false;
 });
 
 /** A loopback HTTP peer (the Rust's spawn_test_server). Loopback is refused by
- *  the hosted egress guard, so callers flip `env.selfHosted`. */
+ *  the egress guard, so callers flip its test seam. */
 async function serve(handler: RequestListener): Promise<number> {
     const server = createServer(handler);
     await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
@@ -90,25 +91,30 @@ describe("cron", () => {
 });
 
 describe("modelKey", () => {
-    /** The whole point of routing the key by slug: a local provider's turn needs
-     *  no OpenRouter key. Both saturn's chat turn and `agentTurn` go through this
-     *  one function, so a regression here would make the key mandatory again. */
-    it("needs an OpenRouter key only for an OpenRouter slug", async () => {
+    /** BYOK: a turn runs on the user's own key for the slug's provider or not
+     *  at all — never on the other provider's key. */
+    it("is the user's own key for the slug's provider, and an error without one", async () => {
         const u = await testUser();
-        // hosted: Claude Code lives on the host's loopback, so it does not exist
-        await expect(modelKey(u, "claude-code/opus")).rejects.toThrow(
-            "Claude Code models are not available on this server",
-        );
-        env.selfHosted = true;
-        expect(await modelKey(u, "claude-code/opus")).toBe("saturn");
-        // a bare slug is OpenRouter's, and that one really does need the key
-        await expect(modelKey(u, "anthropic/claude-opus-4")).rejects.toThrow(
-            "no connected provider for this model: connect one in settings",
-        );
+        const missing = "no connected provider for this model: connect one in settings";
+        await expect(modelKey(u, "openai/gpt-4o-mini")).rejects.toThrow(missing);
         await set(u, Secret.OpenRouterKey, "sk-or-x", false);
-        expect(await modelKey(u, "anthropic/claude-opus-4")).toBe("sk-or-x");
+        // OpenRouter's own `anthropic/…` slugs stay OpenRouter, sent as stored
+        expect(await modelKey(u, "anthropic/claude-sonnet-4.5")).toEqual({
+            provider: OPENROUTER,
+            model: "anthropic/claude-sonnet-4.5",
+            key: "sk-or-x",
+        });
+        // an Anthropic API slug with only an OpenRouter key stored
+        await expect(modelKey(u, "anthropic:claude-x")).rejects.toThrow(missing);
         // and the key is per user
-        await expect(modelKey(await testUser(), "anthropic/claude-opus-4")).rejects.toThrow("no connected provider");
+        await expect(modelKey(await testUser(), "openai/gpt-4o-mini")).rejects.toThrow("no connected provider");
+
+        // and vice versa: only an Anthropic key
+        const v = await testUser();
+        await set(v, Secret.AnthropicKey, "sk-ant-x", false);
+        await expect(modelKey(v, "openai/gpt-4o-mini")).rejects.toThrow(missing);
+        // the prefix is stripped exactly once on the way to the wire
+        expect(await modelKey(v, "anthropic:claude-x")).toEqual({ provider: ANTHROPIC, model: "claude-x", key: "sk-ant-x" });
     });
 });
 
@@ -117,7 +123,7 @@ describe("executeRun", () => {
      *  node that really talks to a socket, and a print node rendering its
      *  response — claimed, executed, and persisted as a workflow_run row. */
     it("schedule → http → print, end to end", async () => {
-        env.selfHosted = true;
+        egress.allowPrivateForTests = true;
         const port = await serve((_req, res) => {
             res.writeHead(200, { "content-type": "application/json" }).end('{"greeting":"hi"}');
         });
@@ -270,7 +276,7 @@ describe("executeRun", () => {
      *  else: the graph carries `{{var:<uuid>}}`, the secret table holds the URL,
      *  and the http sender receives the plaintext. */
     it("resolves a secret variable only inside the sender", async () => {
-        env.selfHosted = true;
+        egress.allowPrivateForTests = true;
         const port = await serve((_req, res) => res.writeHead(200, { "content-type": "text/plain" }).end("ok"));
         const u = await testUser();
         const id = await saveVariable(u, null, "endpoint", `http://127.0.0.1:${port}/`, false, true);
@@ -349,7 +355,7 @@ describe("executeTool", () => {
 
     /** A run never starts an interactive authorization: a 401 is a failed step. */
     it("turns an MCP 401 into the connect-in-settings message", async () => {
-        env.selfHosted = true;
+        egress.allowPrivateForTests = true;
         const port = await serve((_req, res) => res.writeHead(401, { "www-authenticate": "Bearer" }).end());
         const u = await testUser();
         const mcpId = await saveMcpServer(u, null, "locked", `http://127.0.0.1:${port}/mcp`, "", false, '[{"name":"read","access":"read","enabled":true}]');
@@ -360,6 +366,57 @@ describe("executeTool", () => {
 });
 
 describe("executeAgentTurn", () => {
+    it("hands the provider's native content back for the next turn's replay", async () => {
+        const u = await testUser();
+        await set(u, Secret.AnthropicKey, "sk-ant-runner-native", false);
+        const ev = (e: J) => `event: ${e.type}\ndata: ${JSON.stringify(e)}\n\n`;
+        const body = [
+            ev({
+                type: "message_start",
+                message: { id: "m", type: "message", role: "assistant", model: "claude-x", content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 1, output_tokens: 0 } },
+            }),
+            ev({ type: "content_block_start", index: 0, content_block: { type: "thinking", thinking: "", signature: "" } }),
+            ev({ type: "content_block_delta", index: 0, delta: { type: "thinking_delta", thinking: "hmm" } }),
+            ev({ type: "content_block_delta", index: 0, delta: { type: "signature_delta", signature: "sig" } }),
+            ev({ type: "content_block_stop", index: 0 }),
+            ev({ type: "content_block_start", index: 1, content_block: { type: "text", text: "" } }),
+            ev({ type: "content_block_delta", index: 1, delta: { type: "text_delta", text: "ok" } }),
+            ev({ type: "content_block_stop", index: 1 }),
+            ev({ type: "message_delta", delta: { stop_reason: "end_turn", stop_sequence: null }, usage: { output_tokens: 2 } }),
+            ev({ type: "message_stop" }),
+        ].join("");
+        vi.stubGlobal("fetch", async (input: string | URL | globalThis.Request) => {
+            const url = new URL(input instanceof globalThis.Request ? input.url : input);
+            if (url.origin !== "https://api.anthropic.com") throw new Error(`unexpected fetch to ${url.origin}`);
+            if (url.pathname.startsWith("/v1/models")) {
+                return new Response(JSON.stringify({ data: [], has_more: false, first_id: null, last_id: null }), {
+                    headers: { "content-type": "application/json" },
+                });
+            }
+            return new Response(body, { headers: { "content-type": "text/event-stream" } });
+        });
+        try {
+            const turn = await executeAgentTurn(u, [], {
+                model: "anthropic:claude-x",
+                system: "",
+                skillIds: [],
+                tools: [],
+                memoryId: null,
+                messages: [{ role: "user", content: "hi" }],
+                outputImage: false,
+                reasoning: null,
+            });
+            if ("error" in turn) throw new Error(turn.error);
+            expect(turn.content).toBe("ok");
+            expect(turn.native).toEqual([
+                { type: "thinking", thinking: "hmm", signature: "sig" },
+                expect.objectContaining({ type: "text", text: "ok" }),
+            ]);
+        } finally {
+            vi.unstubAllGlobals();
+        }
+    });
+
     /** The validation order and the grant resolution, which is the only thing
      *  standing between a graph and a tool it was never granted. */
     it("validates before it resolves", async () => {
@@ -434,7 +491,7 @@ describe("runDueWorkflows", () => {
     });
 
     it("skips inactive and malformed rows and never overlaps a workflow's own run", async () => {
-        env.selfHosted = true;
+        egress.allowPrivateForTests = true;
         let release!: () => void;
         const held = new Promise<void>((r) => (release = r));
         let arrived!: () => void;

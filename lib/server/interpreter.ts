@@ -137,8 +137,9 @@ export type SaturnTurn = {
     session: string;
     /** resolved slug, already defaulted to DEFAULT_MODEL. */
     model: string;
-    /** `config.reasoning`, raw. openrouter's `toReasoningParam` is the
-     *  allowlist — anything outside it (including "") omits the param. */
+    /** `config.reasoning`, raw. The model client allowlists it (openrouter's
+     *  `toReasoningParam`) — anything outside it (including "") leaves the
+     *  model default. */
     reasoning: string;
     prompt: string;
 };

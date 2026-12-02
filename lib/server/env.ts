@@ -5,7 +5,7 @@
 // The required values are getters, validated at first use rather than at
 // import: `next build` imports server modules (db.ts builds its Pool at import)
 // with no runtime env present, and must not fail for it — the build never
-// connects. `selfHosted` is a plain property so tests can flip it.
+// connects.
 
 function required(name: string): string {
     const v = process.env[name];
@@ -38,7 +38,4 @@ export const env = {
     get baseUrl(): string {
         return required("BETTER_AUTH_URL").replace(/\/+$/, "");
     },
-
-    /** The operator trusts every account with the host machine (contract §5). */
-    selfHosted: process.env.SATURN_SELF_HOSTED === "1",
 };

@@ -49,8 +49,12 @@ export type Request = {
 
 /** One model turn. A failure is a value, not a throw: `runLoop` turns it into
  *  the "agent: <error>" line. `image` is a data:image/… URL, only ever set on an
- *  output=image turn. */
-export type Turn = { content: string; toolCalls: ToolCall[]; image: string | null } | { error: string };
+ *  output=image turn. `native` is the provider's own verbatim reply (Anthropic
+ *  sets it, OpenRouter and the fixture stubs never do); the loop hands it back
+ *  on the transcript untouched. */
+export type Turn =
+    | { content: string; toolCalls: ToolCall[]; image: string | null; native?: unknown }
+    | { error: string };
 
 /** "[image · image/png · 154 KB]" — log-safe stand-in for a data URL. */
 export function describeImage(url: string): string {
@@ -142,10 +146,17 @@ export async function runLoop(
             emit({ kind: "info", text: truncate(`agent → ${content || "(empty)"}`) });
             return content;
         }
-        // the assistant message must carry this turn's calls: OpenRouter rejects
-        // the next turn if a `tool` message answers an id the transcript never
-        // shows the assistant making
-        req.messages.push({ role: "assistant", content, toolCalls: calls });
+        // the assistant message must carry this turn's calls: the provider
+        // rejects the next turn if a `tool` message answers an id the transcript
+        // never shows the assistant making. `native` rides along only when the
+        // provider set it (thinking blocks must be replayed verbatim), so the
+        // key is absent, not undefined, everywhere else.
+        req.messages.push({
+            role: "assistant",
+            content,
+            toolCalls: calls,
+            ...(res.native !== undefined ? { native: res.native } : {}),
+        });
         for (const call of calls) {
             if (signal?.aborted) throw new Error("run stopped");
             // memory tools ride the same wire as MCP tools; the decoded call's

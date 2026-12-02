@@ -2,12 +2,13 @@
 // (every failure the same 404, and nothing runs), and a good delivery must run
 // as the workflow's OWNER. The OAuth pending state must be single-use, bound to
 // the user who started it, and expire. MCP peers are loopback servers, so those
-// tests run self-hosted (the egress guard would refuse 127.0.0.1 otherwise).
+// tests flip the egress guard's test seam (it would refuse 127.0.0.1 otherwise).
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { db } from "@/lib/server/db";
 import { env } from "@/lib/server/env";
+import { egress } from "@/lib/server/http";
 import { MAX_EVENT_PAYLOAD, samplePayload } from "@/lib/server/events";
 import {
     beginMcpConnect,
@@ -197,9 +198,9 @@ async function oauthPeer(): Promise<{ origin: string; tokens: string[] }> {
 
 describe("mcp connect", () => {
     beforeEach(() => {
-        env.selfHosted = true;
+        egress.allowPrivateForTests = true;
         return () => {
-            env.selfHosted = false;
+            egress.allowPrivateForTests = false;
             vi.useRealTimers();
         };
     });

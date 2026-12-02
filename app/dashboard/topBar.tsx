@@ -3,7 +3,6 @@
 import { useSyncExternalStore } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { authClient } from "@/lib/auth-client";
 import AsciiSaturn from "@/app/dashboard/asciiSaturn";
 import {
     getOpen,
@@ -37,7 +36,6 @@ export default function TopBar() {
     // the store rather than remembered here, so deleting that workflow — from
     // the designer OR the list — takes the chip back to the list by itself.
     const { id: openId } = useSyncExternalStore(subscribe, getOpen, serverOpen);
-    const { data: session } = authClient.useSession();
 
     return (
         <header
@@ -92,27 +90,6 @@ export default function TopBar() {
                     );
                 })}
             </nav>
-
-            {/* who is signed in, and the way out. A full page load rather than
-                a router push: the chat transcript and the open designer live in
-                module state, and none of it may survive into the next account */}
-            <div className={"ml-auto flex shrink-0 items-center gap-3 font-mono text-xs text-gray-400"}>
-                {session && (
-                    // hidden on phones: this block is shrink-0, so at 390px the
-                    // address alone squeezed the nav chips to zero width
-                    <span title={session.user.name} className={"max-w-48 truncate max-sm:hidden"}>
-                        {session.user.email}
-                    </span>
-                )}
-                <button
-                    type={"button"}
-                    onClick={() => authClient.signOut().finally(() => window.location.assign("/login"))}
-                    className={`rounded-full bg-foreground/5 px-3 py-1.5 whitespace-nowrap
-                        transition-colors duration-200 hover:bg-foreground/10 hover:text-foreground`}
-                >
-                    Sign out
-                </button>
-            </div>
         </header>
     );
 }

@@ -1,14 +1,13 @@
 // The http-request node's sender, and the URL policy it shares with the MCP
 // client. Port of the desktop app's http.rs.
 //
-// Two layers, because the threat model now depends on who runs the server:
-//   - `parseRequestUrl` is scheme-only, exactly as the desktop app's: on a
-//     single-user install every URL in play is the user's own, and reaching
-//     Ollama, a NAS or an MCP server on 127.0.0.1 is the point.
-//   - `assertPublicUrl` is the hosted egress guard (contract §5): unless the
-//     operator set SATURN_SELF_HOSTED=1, a URL arrives from an untrusted account,
-//     so it must not reach loopback, private, link-local, CGNAT, unique-local or
-//     cloud-metadata addresses. It resolves DNS and checks every address.
+// Two layers:
+//   - `parseRequestUrl` is scheme-only, sync and resolver-free, so a save-time
+//     check can use it.
+//   - `assertPublicUrl` is the egress guard: every URL here arrives from an
+//     untrusted account, so it must not reach loopback, private, link-local,
+//     CGNAT, unique-local or cloud-metadata addresses. It resolves DNS and
+//     checks every address. There is no mode that turns it off.
 //
 // Both run on the first hop AND on every redirect hop — redirects are followed
 // by hand (`redirect: "manual"`), because fetch's own follower would chase a 30x
@@ -17,7 +16,6 @@
 import { lookup } from "node:dns/promises";
 import { BlockList, isIP } from "node:net";
 import { unescape } from "node:querystring";
-import { env } from "@/lib/server/env";
 import { errMsg } from "@/lib/server/util";
 
 const HTTP_METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE"];
@@ -44,11 +42,10 @@ const REDIRECT_STATUS = [301, 302, 303, 307, 308];
 const HEADER_NAME = /^[a-z0-9!#$%&'*+.^_`|~-]{1,64}$/i;
 
 /**
- * The URL policy for the http-request node **and** the MCP client: scheme
- * only. Private addresses, plain http and localhost all pass here — on a
- * self-hosted install the node exists to reach Ollama on 11434, a NAS or Home
- * Assistant, and an MCP server is just as often a CLI serving
- * `http://127.0.0.1:8765/mcp`. A hosted server adds `assertPublicUrl` on top.
+ * The first layer of the URL policy for the http-request node **and** the MCP
+ * client: scheme only. Private addresses, plain http and localhost all pass
+ * *here* — refusing them is `assertPublicUrl`'s job, at fetch time, because it
+ * needs DNS.
  *
  * Called on every redirect hop: a 302 must not be able to walk the request off
  * http(s) entirely (file:, data:, ftp:). Sync and resolver-free, so a save-time
@@ -104,13 +101,18 @@ function ipBlocked(ip: string): boolean {
 }
 
 /**
- * The hosted egress guard: every address `url`'s host resolves to must be
- * public. A no-op when `env.selfHosted` — that operator trusts every account
- * with the host machine, and the desktop's local-network reach is the point.
+ * A test seam and nothing else: no environment variable, setting or request
+ * sets it, so in a running server it is always false. The suites that drive the
+ * guarded paths against a loopback peer flip it for the length of a test.
+ */
+export const egress = { allowPrivateForTests: false };
+
+/**
+ * The egress guard: every address `url`'s host resolves to must be public.
  * Call it after `parseRequestUrl`, on every hop, right before the fetch.
  */
 export async function assertPublicUrl(url: URL): Promise<void> {
-    if (env.selfHosted) return;
+    if (egress.allowPrivateForTests) return;
     // bracketed IPv6 hostnames arrive from URL.hostname as "[::1]"
     const host = url.hostname.replace(/^\[(.*)\]$/, "$1");
     if (isIP(host) !== 0) {

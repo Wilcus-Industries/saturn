@@ -7,7 +7,7 @@
 | route | file | notes |
 |---|---|---|
 | `/` | `app/page.tsx` | server redirect to `/dashboard/agent` |
-| `/login` | `app/login/page.tsx` + `loginForm.tsx` | sign in / sign up |
+| `/login` | `app/login/page.tsx` + `loginForm.tsx` | sign in with Google |
 | `/dashboard/agent` | `(shell)/agent/page.tsx` | Saturn Agent — the front door |
 | `/dashboard/workflows` | `(shell)/workflows/page.tsx` | |
 | `/dashboard/workflows/runs?id=` | `(shell)/workflows/runs/page.tsx` | |
@@ -68,15 +68,23 @@ an HTML redirect.
 
 `/login` is a server component for the two things the form cannot know from the
 browser: it does a **real** session check (a stale cookie bounced by a presence
-check would leave its owner unable to sign in again) and reads which social
-providers `lib/auth.ts` registered, so the Google / GitHub buttons follow the
-server's env rather than the build machine's. `loginForm.tsx` does email +
-password in both directions through `lib/auth-client.ts` and lands on
-`/dashboard/agent`. A self-hosted instance refuses a second sign-up with
-"Sign-up is closed" (`CLAUDE.md` → Self-hosted mode).
+check would leave its owner unable to sign in again) and reads whether
+`lib/auth.ts` registered Google, so the page follows the server's env rather
+than the build machine's. **Google is the only way in**: `loginForm.tsx` is one
+"Continue with Google" button (`authClient.signIn.social` through
+`lib/auth-client.ts`, landing on `/dashboard/agent`) — or, with no Google
+credentials set, a notice naming the two variables. There is no sign-up step: a
+Google account's first sign-in creates its user, and nothing closes sign-up
+behind the first one.
 
-The top bar's sign-out is a full reload to `/login`, and `call()` sends the
-browser there itself on any 401, so an expired session ends in the same place.
+**Sign-out lives in the chat sidebar's account menu** (`agent/sessionSidebar.tsx`
+`UserRow`) — the top bar's email and "Sign out" button were removed on
+2026-12-01. It is therefore reachable from `/dashboard/agent` only; the other
+pages have no sidebar and no sign-out control. It is a full reload to `/login`,
+not a router push: the chat transcript and the open designer live in module
+state, and none of it may survive into the next account. `call()` sends the
+browser to `/login` itself on any 401, so an expired session ends in the same
+place.
 
 ## Shell
 
@@ -96,7 +104,7 @@ server needs to know.
 
 **`<main>` is `overflow-x-hidden`**, which is what lets a page break out of the
 content column to the window's full width — the agent page does, so its chat
-sidebar can sit against the window's left edge, with
+sidebar can sit at the window's left edge (a card `m-2` off it), with
 `left-1/2 w-screen -translate-x-1/2`. That is sound only because the bar is
 *above* `<main>` rather than beside it, and the part hanging past `<main>`'s
 padding box would otherwise be a horizontal scrollbar.
@@ -165,11 +173,6 @@ Pass a stable `load` (it is the dependency). Four behaviours worth knowing:
 because every page here is monospace rows on a dark ground and a skeleton that
 doesn't match its content reads worse than one line admitting what it's doing.
 
-**`server_info`** returns `{ selfHosted }`. The agent composer and the designer
-host read it to hide what a hosted server does not have (the working-directory
-chip, the Claude Code hints); the server refuses those commands regardless, so
-the flag is presentation, never the gate.
-
 ## Saturn Agent
 
 Two surfaces, one conversation: `/dashboard/agent` and the `<aside>` docked
@@ -181,9 +184,27 @@ down the window's left edge (the open chat carries a pencil and a delete —
 double-click is the pencil's mouse shortcut; collapsed it is a 3rem rail of
 status glyphs alone, remembered in `localStorage` under `saturnChatRail`), while
 the panel keeps the `agent/sessionPicker.tsx` dropdown (`compact`) — a column does
-not fit a 300px aside. The column carries no rules and no tint — it shares the
-window's background — rows are inset rounded pills, and the collapse toggle is
-the top row (a `PanelLeft` glyph) rather than a ruled-off footer.
+not fit a 300px aside. The column is a floating card with no tint — it shares the
+window's background, framed by a hairline `rounded-xl` inset ring (not a `border`,
+which would take 2px from the rail's exact `w-12`) and held `m-2` off the window's
+left edge and the bar above. The header is the collapse toggle (a `PanelLeft`
+glyph, top left) and, across from it in the top right corner, a `Plus` that
+starts a chat; the plus fades with the column and the rail clips it, so a chat is
+started from the open column only. Every chat is a card of its own — a hairline
+`rounded-lg` tile (an inset ring again) holding its name over when it was last
+written to, with a gap to the next; the open one is filled and framed stronger,
+and on the rail the same tiles are squares around a glyph. The bottom
+row, ruled off from the scrolling list, is who is signed in
+(`authClient.useSession()`): their Google picture in the gutter cell — all the
+rail shows of it — with the name and, smaller, the address beside it when open.
+Everything under that rule is one button, edge to edge and down to the card's
+bottom edge, opening the account menu: `settings` (a placeholder that only
+closes the menu) and a red `sign out`. The menu is portalled to
+`<body>` and placed with `fixed` off the row's rect, opening upward — the aside
+is `overflow-hidden`, so anything positioned inside it is clipped to the column.
+The picture loads from `lh3.googleusercontent.com`, which `next.config.ts`'s
+`img-src` allows for exactly this; an account without one, or a failed load,
+gets its initial on a tile.
 
 **The collapse is one animated width and nothing else.** `w-56` ⇄ `w-12` on
 ease-out-quint, with the labels cross-fading against it, over one markup — no
@@ -212,9 +233,23 @@ the open chat imperatively: a rescue means "the list changed and no longer holds
 the open chat", never "the store switched to something this list has not caught
 up with". The second is every freshly created chat — the creator selects it
 before the refetch lands — and firing on it is what threw the user back to
-`sessions[0]` the instant they pressed `+ new chat`. A remembered session id that
+`sessions[0]` the instant they pressed the plus. A remembered session id that
 belongs to another account (two accounts in one browser) simply is not in the
 list and falls back the same way.
+
+**A chat is named by the model, from the message that opens it.** A new session
+is `chat N` (`saturn.createSession`), a placeholder. The first turn sent to a
+chat still called that starts `saturn.titleSession` beside the turn: one small
+completion on the chat's own model, shown only the opening message, whose reply
+(`cleanTitle`: first line, no quotes or markdown, 60 chars) replaces the
+placeholder — bumped to `title 2` … when another chat already has it, since
+names are unique per user. It is never awaited: it emits its own `data-changed`
+so the sidebar shows the title while the reply is still streaming, and a failed
+or slow title call leaves `chat N` for the next turn to retry. The write is
+conditional on the name still being the default, so a rename by the user (the
+pencil) or by the `rename_chat` tool wins, and a name anybody chose is never
+replaced. A `saturn-agent` node's nested turn never titles — its session is
+bound by name (`docs/nodes.md`).
 
 **The server owns the stream.** `saturn_send` returns the moment the turn is
 started — after `saturn.sendTurn` has checked the session is the caller's and
@@ -246,7 +281,7 @@ marker becomes a `system` message, a failed turn's error rides in
 with `MarkdownTextPrimitive` (+ `remark-gfm`) for text and `ToolRow` as the
 tool-call fallback. No shadcn scaffold; the markdown styles are the `.md` rules
 in `globals.css`. The composer is still ours, not `ComposerPrimitive` — the
-per-session drafts, model, effort and cwd pickers live there — so the runtime's
+per-session drafts and the model and effort pickers live there — so the runtime's
 `onNew` is a required no-op. **A markdown link is model-written**: only an
 `http(s)` href becomes a link, opened in a new tab with `noopener noreferrer`;
 anything else (`javascript:`, a relative path) stays text with the href on hover.
@@ -289,11 +324,18 @@ failed summarizer call is swallowed: the turn runs uncompacted.
 Prefs (`agentModel`, `agentEffort`, `saturnSession`) are `localStorage` read in a
 mount effect — none of them shifts layout, and the composer already enters on a
 delay. They are per browser, shared by every account signed in on it; that is
-harmless (above).
+harmless (above). The remembered model may be one no connected provider lists (an
+Anthropic-only account, or a provider disconnected since): once `list_models` has
+rows, `agentComposer.tsx`'s `effectiveModel` shows and sends a listed one instead
+(the first Sonnet, else the first row) without overwriting the stored pick. The
+pick stands when its own provider is connected but returned no list (a failed
+catalogue fetch): it may well run, and the other provider is never swapped in.
+When every connected provider's list is empty, the chat shows "couldn't load
+models — check your provider key in settings", and an Anthropic-only account
+gets no OpenRouter fallback rows.
 
 An empty chat shows **starter prompts** in a bordered box directly above the
-input — three self-hosted, two hosted (the third is about the working
-directory). They live in `agentComposer.tsx` rather than in the hero overlay for
+input — two of them. They live in `agentComposer.tsx` rather than in the hero overlay for
 two reasons: the hero is `pointer-events-none`, and `setDraft` does not `emit()`,
 so a chip anywhere else could write the draft and the composer would never
 re-render. Inside the composer a click is one call to the `write()` that already
@@ -303,30 +345,12 @@ carries the hero's own `agent-enter`/`agent-exit`: a click leaves both on screen
 and the first real send takes the planet and the prompts out together on one
 curve.
 
-**The working directory chip exists only self-hosted.** On a hosted server the
-composer renders neither it nor the branch line (an empty spacer keeps the send
-button on the right), and the server refuses `saturn_set_cwd` and answers `""` to
-`saturn_cwd` / `saturn_branch` anyway. Self-hosted, it sits at the right end of
-the model/effort row (`ml-auto` is the whole of that alignment) and is stored on
-the *session* rather than in `localStorage`: it is where `run_command` starts and
-the tree the model is told to work in (nothing confines it there —
-`docs/open-decisions.md` §1.7), so it belongs to the conversation that will act
-in it. `saturn_cwd` reads it back tilde-abbreviated — never blank, so the chip
-always says where the shell will actually land. There is no folder picker in a
-browser: clicking the chip turns it into a text field; Enter calls
-`saturn_set_cwd` (and does not send the message), Escape or blur cancels, and a
-path the server refuses (relative, not creatable) turns the chip red with the
-error in its title. The composer takes no `sessionId` prop; it reads
-`getSessionId()` off `agentChatStore` through `useSyncExternalStore`, which is
-what makes the chip correct in both of `AgentChat`'s mount points.
-
-Underneath it sits the **branch line** — `saturn_branch`, read on the same trip
-as `saturn_cwd` and again after a change. The chip clips a path to its last two
-segments, which is exactly what two worktrees of one repository have in common,
-so the branch is what tells the user which tree the shell is pointed at. It is
-`""` outside a repository and the line is then absent entirely. Nothing watches
-for an external `git checkout`: the value is read when the session or the
-directory changes and not otherwise.
+**There is no working-directory chip.** The agent has no shell, so a chat has no
+directory; an empty `ml-auto` spacer at the end of the model/effort row is what
+keeps the send button on the right. The composer takes no `sessionId` prop; it
+reads `getSessionId()` off `agentChatStore` through `useSyncExternalStore` for
+the per-session draft, which is what makes that correct in both of `AgentChat`'s
+mount points.
 
 ## There is no invalidation bus
 
@@ -347,19 +371,16 @@ own builtins — `docs/registry.md`), **Skills**, and **GitHub** (the poller's
 PAT). Memory stores have their own tab; variables live in the designer toolbox.
 
 **Models is a grid of provider tiles**, one per row of `provider_status` in the
-server's order — OpenRouter always, Claude Code only on a self-hosted server —
+server's order — OpenRouter, then Anthropic (`providers.PROVIDERS`) —
 each a 56px `rounded-[22%]` squircle holding the provider's mark, served by
 `providerLogos.tsx` from `public/provider_logos/`. Those are same-origin PNGs, so
 `img-src 'self'` covers them and the full-colour brand art survives (unlike
 `icons.tsx`'s currentColor glyphs, which a theme recolours). Not connected renders
 `opacity-40 grayscale` and is still clickable: the tile is never `disabled`,
 because the modal behind it is where you go to *fix* being disconnected.
-OpenRouter's modal body is `SecretForm`. Claude Code's has setup instructions for
-the server on the Saturn host (`127.0.0.1:8787`, hardcoded in
-`lib/server/providers.ts`; there is no address setting) and a live status line
-with a **re-check** button, which calls `provider_status` with `refresh: true` —
-the page's own read would be answered from the 30s probe cache, which is exactly
-the stale answer that button exists to escape (`docs/open-decisions.md` §1.6).
+The modal body is `SecretForm`, posting to that provider's own command
+(`set_openrouter_key` / `set_anthropic_key`, looked up in `KEY_FORMS` by provider
+id); an id with no entry gets its tile and heading but no form.
 
 `providerModal.tsx` uses a native `<dialog>`, **not** `modalShell.tsx`.
 ModalShell wraps its children in its own `<form>`, and `SecretForm`
@@ -367,8 +388,8 @@ ModalShell wraps its children in its own `<form>`, and `SecretForm`
 re-implementing the write-only convention to fit ModalShell's `action` would put
 the "blank means keep" rule in two places (§2.10).
 
-`SecretForm` is the shape both page-level secrets share (the OpenRouter key, the
-GitHub PAT) — a password field, a clear checkbox that only exists once something
+`SecretForm` is the shape every page-level secret shares (the OpenRouter key, the
+Anthropic key, the GitHub PAT) — a password field, a clear checkbox that only exists once something
 is stored, and a save. **Write-only both ways:** the value never comes back over
 RPC, so blank means "keep" and there is nothing to prefill.
 

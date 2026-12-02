@@ -10,9 +10,9 @@ Saturn is a **multi-user web app**: one long-lived Next.js 16 server (App
 Router, `next start`) with better-auth for sign-in and Postgres for data. The
 pages are client components that talk to the server through one RPC route and
 one event stream; the server side is `lib/server/*.ts`. Each account sees only
-its own workflows, registry, chats and secrets. An operator can also run it
-**self-hosted** for one trusted owner (`SATURN_SELF_HOSTED=1`), which unlocks the
-shell tool and local model providers and closes sign-up behind the first account.
+its own workflows, registry, chats and secrets. Every account is untrusted and
+there is no mode that changes it: no shell tool, no local model provider, no
+private-network egress (`docs/open-decisions.md` §4.12).
 
 It was a single-user Tauri desktop app (Rust backend) until the 2026-11-30 port;
 `docs/open-decisions.md` keeps that history, marked where the port superseded it.
@@ -34,9 +34,9 @@ Subsystem detail lives in `docs/` — read the one your task touches, not all of
 ## Commands
 
 - `npm run db:migrate` — applies `db/schema.sql` (idempotent) to `DATABASE_URL`, else the one in `.env.local`. Run it after pulling a schema change
-- `npm run dev` — `next dev` on :3000, with all four background loops live (`instrumentation.ts`). One `next dev` per checkout: a second is refused
+- `npm run dev` — `next dev` on :3000, with all four background loops live (`instrumentation.ts`). One `next dev` per checkout: a second is refused. Hot reload works from `localhost` and from `BETTER_AUTH_URL`'s hostname only (`allowedDevOrigins` in `next.config.ts`, read through `env.baseUrl`)
 - `npm run build` / `npm start` — `next build`, then `next start`: the production server. The build starts no loop and opens no database connection (`env.ts` getters, `instrumentation.ts`)
-- `npm test` — `vitest run`: 24 files, 324 tests, including the 49 golden interpreter fixtures and the 30 validator cases in `fixtures/validation.json`. **The only test suite.** It migrates and uses `saturn_test`, never the dev database (`vitest.config.ts` pins the env)
+- `npm test` — `vitest run`: 31 files, 355 tests, including the 49 golden interpreter fixtures and the 30 validator cases in `fixtures/validation.json`. **The only test suite.** It migrates and uses `saturn_test`, never the dev database (`vitest.config.ts` pins the env)
 - `npm run lint` — regenerates-and-compares `catalog.json`, then ESLint. **`catalog.json` is generated** from `lib/integrations.ts`; edit a descriptor there and run `node scripts/gen-catalog.mjs` or the check fails
 - `npx tsc --noEmit -p .` — the type check. `call()` is untyped, so a renamed command still compiles: grep `lib/server/commands.ts`
 
@@ -51,8 +51,7 @@ Every variable is listed, with its meaning, in `.env.example`; copy it to
 | `SATURN_SECRET_KEY` | yes — 32 bytes, hex or base64 | `lib/server/env.ts` → `secrets.ts` |
 | `BETTER_AUTH_SECRET` | yes | better-auth itself |
 | `BETTER_AUTH_URL` | yes — the public origin | better-auth itself, and `env.baseUrl` |
-| `SATURN_SELF_HOSTED` | no — `1` enables | `lib/server/env.ts` |
-| `GOOGLE_CLIENT_ID` / `_SECRET`, `GITHUB_CLIENT_ID` / `_SECRET` | no — a provider appears when both are set | `lib/auth.ts` |
+| `GOOGLE_CLIENT_ID` / `_SECRET` | to sign in — Google is the only way in; without both, `/login` shows a notice instead of a button | `lib/auth.ts` |
 
 **Only `lib/server/env.ts` and `lib/auth.ts` read `process.env`.** The framework's
 own variables are the exception and stay where Next needs them (`NODE_ENV` in
@@ -67,16 +66,18 @@ Local Postgres 16: `postgres://saturn:saturn@127.0.0.1:5432/saturn` (dev) and
 
 Next.js 16 App Router on Node (no `output: "export"`, no serverless), React 19,
 Tailwind CSS 4 (no config file — theme and keyframes live in `app/globals.css`),
-TypeScript. better-auth (email + password; Google / GitHub when configured) over
+TypeScript. better-auth (Google sign-in only — email + password is off) over
 the same `pg` Pool everything else uses. Postgres through `pg`, raw SQL, no ORM;
 the schema is one idempotent file, `db/schema.sql`. vitest for tests. Fonts are
 Geist + Geist Mono through `next/font`, self-hosted from the build, so they load
 under `default-src 'self'`. The Saturn Agent transcript renders through
 assistant-ui's unstyled primitives over `agentChatStore.ts` (`docs/ui.md`).
 
-No HTTP client, no cron package, no WebSocket package, no crypto package: global
-`fetch` with `redirect: "manual"`, `lib/cron.ts`, Node's built-in `WebSocket`,
-`node:crypto`. The security headers and CSP live in `next.config.ts`.
+The Anthropic SDK (`@anthropic-ai/sdk`) is the one API client dependency, used
+only in `lib/server/anthropic.ts`, and its fetch is ours (`redirect: "manual"`).
+Otherwise no HTTP client, no cron package, no WebSocket package, no crypto
+package: global `fetch` with `redirect: "manual"`, `lib/cron.ts`, Node's built-in
+`WebSocket`, `node:crypto`. The security headers and CSP live in `next.config.ts`.
 
 ## Architecture map
 
@@ -116,19 +117,19 @@ through designer and interpreter alike.
 **Saturn Agent is the front door.** `/` opens `/dashboard/agent`, and the same
 chat docks beside the designer canvas. `lib/server/saturn.ts` owns all of it —
 the persisted sessions, the builtin tool surface it drives Saturn's own data
-with (17 tools hosted, 18 self-hosted), and the turn loop that streams over
+with (17 tools), and the turn loop that streams over
 `saturn-delta` / `saturn-done`. Every tool wraps a `store`/`registry`/`workflow`/
 `runner` entry point that already exists; the same loop runs behind the
 `saturn-agent` canvas node. It is a general assistant, not only a graph author:
-`call_mcp_tool` routes to `runner.executeMcpTool`, and — self-hosted only —
-`run_command` to `bash.ts`. **That surface is itself a registry entry** — one
+`call_mcp_tool` routes to `runner.executeMcpTool`. It has no shell and no file
+access. **That surface is itself a registry entry** — one
 row of `kind = "saturn"` per user, so every builtin gets the settings tri-state
 (off / read / read+write) for free (`docs/registry.md`).
 
 **The frontend is a client.** Every dashboard page is `"use client"`, fetches
 through `call()`, and refetches on `data-changed`, which the server emits after
 mutations nobody is awaiting (a background run, a Saturn turn). The only server
-components are `app/login/page.tsx` (session check, provider list) and the `/`
+components are `app/login/page.tsx` (session check, whether Google is configured) and the `/`
 redirect; there are no server actions.
 
 ## Invariants
@@ -159,33 +160,28 @@ or in the named module's header comment.
 **Secrets** (`docs/registry.md`, `lib/server/secrets.ts`)
 
 - **They live in the `secret` table, sealed with AES-256-GCM under `SATURN_SECRET_KEY`**, with `user_id` and the account name bound in as additional data, so a ciphertext copied onto another row fails to open. The layout and the account names (`Secret`) are a stored-data format; losing or changing the key makes every secret unreadable.
-- **Write-only, everywhere** (MCP `auth_token`, the OAuth set, secret variable values, the OpenRouter key, the GitHub PAT): blank input keeps the stored value, an explicit clear removes it, and no read path returns a secret — only a boolean. `secrets.set` enforces it; `registry.getUserRegistry` projects `has_token`/`connected` and never the value.
+- **Write-only, everywhere** (MCP `auth_token`, the OAuth set, secret variable values, the OpenRouter key, the Anthropic key, the GitHub PAT): blank input keeps the stored value, an explicit clear removes it, and no read path returns a secret — only a boolean. `secrets.set` enforces it; `registry.getUserRegistry` projects `has_token`/`connected` and never the value.
 - **Nothing outlives its owner.** `registry.deleteEntry` calls `secrets.deleteEntrySecrets`; deleting the user cascades the rest. An orphaned secret is a real leak — the row that gave it meaning is gone.
 - **Graphs and logs only ever carry the `{{var:<uuid>}}` sentinel.** Plaintext substitution happens at exactly two points of consumption: `integrations.execute` and `events.getEventSubscriptions`.
 - **A bot token may only ever appear as `events.fp(token)`.** Every subscription the feed hands out fingerprints its token under `JSON.stringify` and `console.log`; `telegram.ts` never formats a fetch error or URL (the token rides in the path); `gateway.ts`'s `Conn` holds no token at all; senders render failures through `http.netError`, which echoes neither.
 - **Nothing in `mcp.ts` or `inbound.ts` logs** a token, code, PKCE verifier, webhook secret or payload. The OAuth callback returns to settings with `?connected=<entryId>` or `?connect_error=<message>`, never a token or code in a URL.
 
-**Self-hosted mode** (`docs/open-decisions.md` §4.5)
+**Every account is untrusted** (`docs/open-decisions.md` §4.12)
 
-- **`env.selfHosted` (`SATURN_SELF_HOSTED=1`) means the operator trusts every account with the host machine.** False is the default and must be safe for strangers. It unlocks exactly four things, each gated where it is used: the `run_command` shell tool and the chat's working directory (`saturn.ts`, `bash.ts`), local model providers (`providers.resolve`, `probeClaudeCode`), and private-network egress (`http.assertPublicUrl` becomes a no-op). `server_info` tells the composer and the designer, which hide the cwd chip and the Claude Code hints when it is false; `provider_status` omits the Claude Code tile itself.
-- **It closes sign-up once one user exists** (`lib/auth.ts`, a `user.create.before` hook): open sign-up plus the shell is remote code execution for strangers. The first account owns the instance.
-- **Hosted, the shell is reachable from no path at all**: absent from the tool surface and from `saturn.mergeTools`, refused by `dispatch`, refused again by `bash.run`; `saturn_cwd` / `saturn_branch` return `""`, `saturn_set_cwd` refuses, and the system prompt says nothing about a shell or a directory. `saturn.test.ts` "a hosted server has no shell" pins it.
-
-**The shell** (`docs/open-decisions.md` §1.7, self-hosted only)
-
-- **There is no sandbox, and the grant is the whole boundary.** `run_command` runs as the server's OS user — it can read the server's environment, `SATURN_SECRET_KEY` and the database credentials included, so every rule under Secrets is moot for that turn. It ships OFF, and `saturn.POLICY` declares it write-capable, which makes `canCallTool` refuse a "read" grant outright rather than let one look like confinement. `saturn.test.ts` "the run_command grant gates the shell" fails if the tool becomes reachable at any position but read+write.
-- **Nothing reads the command.** `$(...)`, `eval` and a base64 pipe make a deny-list of `rm`/`sudo` unwinnable. The command is always an argv element to `/bin/sh -c`, never interpolated into anything.
-- **The working directory belongs to the chat session.** `saturn_session.cwd` (blank = `$HOME`) is where `run_command` starts and the tree the model is told to work in; it is read once per turn in `runTurn` and threaded to both `systemPrompt` and `dispatch`, so they cannot disagree. No global workspace setting.
-- **Anything that claims confinement to the model or the user is a bug.** The tool's spec description, `systemPrompt`'s cwd line, `saturnSystem` and `settings/builtinToolsCard.tsx` must ask the model to stay in the directory, never state that it is held there.
+- **There is no self-hosted mode and no flag that grants an account more.** The shell tool (`run_command`, `bash.ts`), the per-chat working directory, the local Claude Code provider and the private-network egress bypass were removed together with `SATURN_SELF_HOSTED`; none of them may come back behind a setting an account can reach.
+- **Saturn Agent has no shell and no file access.** `run_command` is in neither `allSpecs` nor `dispatch`; a stored or forged grant naming it is dropped by `saturn.mergeTools` and reaches `unknown tool`. `saturn.test.ts` "run_command does not exist on any path" pins it.
+- **`http.egress.allowPrivateForTests` is a test seam, not a mode.** It exists so suites can point the guarded fetch paths at a loopback peer; nothing but a test file may set it, and no environment variable, setting or request does.
 
 **Model calls**
 
-- **The slug picks the provider, and nothing else does.** `providers.resolve` strips `claude-code/` exactly once (a bare slug is OpenRouter's) and is called *inside* `openrouter.chatComplete` / `streamChat`, so the URL, timeout and body dialect (`provider.extras`) cannot disagree with the slug a graph stored. Hosted, a `claude-code/` slug throws "not available on this server". `runner.modelKey` is the only key path: OpenRouter's key from `secrets.ts`, a dummy bearer for the loopback Claude Code server. Memory search needs no key at all (a Postgres full-text index).
-- Provider URLs are the `const` rows in `providers.ts`, never user input — which is why model calls skip the egress guard.
+- **Two hosted providers, both `const` rows in `providers.ts`: OpenRouter and the Anthropic API.** The slug names its provider (`providers.resolveModel`): one starting `anthropic:` (`lib/agent.ts` `ANTHROPIC_MODEL_PREFIX`) is an Anthropic model id, and the prefix is stripped exactly once on the way to the wire; every other slug — OpenRouter's own `anthropic/…` included — goes to OpenRouter exactly as stored. No provider id is stored anywhere else, so graphs and fixtures are unchanged (`docs/open-decisions.md` §4.13). Both are fixed-URL hosted APIs on the user's own key; neither is a local model provider, and a local one may not come back (§4.12).
+- **`runner.modelKey(userId, slug)` is the only key path for a model call**: it resolves the slug and reads that provider's key from `secrets.ts`, or throws a user-facing error. The one other read is `list_models` (`commands.ts`), which reads the Anthropic key to fetch that key's own model list. Callers get chat functions from `models.ts` only, which dispatches to `openrouter.ts` or `anthropic.ts`. Memory search needs no key at all (a Postgres full-text index).
+- Both provider origins are consts, never user input — which is why model calls skip the egress guard. The Anthropic client is built per call with an explicit key, `authToken: null` and a const `baseURL`, so no `ANTHROPIC_*` variable picks the endpoint, key or logging. The SDK's constructor still reads `ANTHROPIC_CUSTOM_HEADERS` (only the operator sets it) and would apply it over the auth header, so `anthropic.ts`'s fetch wrapper re-sets `authorization` to the user's key on every request: that variable can add headers, never swap the credential.
+- **Thinking blocks ride as opaque `native` content inside one turn and are never persisted.** `native` goes back to `anthropic.ts` verbatim within the tool loop; OpenRouter never sends it, and history rebuilt from the database is plain text.
 
 **Outbound fetch** (`docs/integrations.md`, `lib/server/http.ts`)
 
-- **Two layers, both on every hop.** `http.parseRequestUrl` is scheme-only (`http`/`https`). `http.assertPublicUrl` is the hosted egress guard: it resolves DNS and refuses loopback, private, link-local, CGNAT, unique-local and metadata addresses — unless self-hosted. Both run on the first hop and on every redirect, for the http-request node (`http.send`) and for every MCP and OAuth hop.
+- **Two layers, both on every hop.** `http.parseRequestUrl` is scheme-only (`http`/`https`). `http.assertPublicUrl` is the egress guard, always on: it resolves DNS and refuses loopback, private, link-local, CGNAT, unique-local and metadata addresses. Both run on the first hop and on every redirect, for the http-request node (`http.send`) and for every MCP and OAuth hop.
 - **Every fetch in `mcp.ts` goes through the single `sendGuarded` site.** Adding a second fetch site is how the guard gets skipped.
 - **Redirects are followed manually** (`redirect: "manual"`) and re-checked per hop; fetch's own follower would chase a 30x onto `169.254.169.254` or off http(s).
 - Per-provider senders keep untrusted config out of the fetch target — exact-host allowlists (`===`, never `includes`) and strict id/token charset checks, because a Discord channel id and a Telegram bot token are interpolated into the request path.

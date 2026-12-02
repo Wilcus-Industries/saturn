@@ -2,86 +2,35 @@
 
 import { useRef } from "react";
 import ProviderLogo from "@/app/dashboard/providerLogos";
-import { call } from "@/lib/ipc";
 import SecretForm from "./secretForm";
 
-// what `provider_status` returns, one row per provider, in the backend's order.
-// The Claude Code row only exists on a self-hosted server — a hosted one
-// neither lists nor probes a local provider — so its tile and the setup below
-// render only when the server sent it.
+// what `provider_status` returns, one row per provider, in the backend's order
 export type ProviderStatus = { id: string; name: string; enabled: boolean };
 
-// hardcoded on the server too (lib/server/providers.ts) — there is no port setting to read
-const CC_ORIGIN = "127.0.0.1:8787";
-
-const CODE = "bg-foreground/10 px-1 font-mono text-xs";
 const HINT = "font-mono text-xs text-gray-400";
 
-function ClaudeCodeBody({ enabled, reload }: { enabled: boolean; reload: () => void }) {
-    return (
-        <div className={"flex flex-col gap-3 font-mono text-sm"}>
-            <p className={HINT}>
-                Claude Code runs through a small server on the same machine as Saturn that
-                speaks the OpenAI API and drives the <code className={CODE}>claude</code> CLI
-                there. It uses that machine&apos;s <code className={CODE}>claude login</code> —
-                there is no API key and no per-token billing.
-            </p>
-
-            <ol className={"flex list-decimal flex-col gap-2 pl-5 text-xs"}>
-                <li>
-                    on the Saturn host, install the <code className={CODE}>claude</code> CLI and run{" "}
-                    <code className={CODE}>claude login</code>
-                </li>
-                <li>
-                    clone{" "}
-                    <code className={CODE}>github.com/schmarta/claude-code-openai-server</code>
-                </li>
-                <li>
-                    <code className={CODE}>uv sync</code> (it is Python/uv, not npm)
-                </li>
-                <li>
-                    <code className={CODE}>
-                        uv run uvicorn app.main:app --host 127.0.0.1 --port 8787
-                    </code>
-                </li>
-            </ol>
-
-            <p className={HINT}>
-                Saturn expects it at <code className={CODE}>http://{CC_ORIGIN}/v1</code> on its
-                own host. That address is hardcoded.
-            </p>
-
-            <p className={"font-mono text-xs text-red-400"}>
-                Keep it on loopback. The server drives Claude with{" "}
-                <code className={CODE}>bypassPermissions</code>, so anyone who can reach the
-                port runs arbitrary code as the account it runs under.
-            </p>
-
-            <p className={"flex items-center gap-3 font-mono text-xs"}>
-                <span className={enabled ? "text-green-400" : "text-gray-400"}>
-                    {enabled ? "connected" : `not detected on ${CC_ORIGIN}`}
-                </span>
-                <button
-                    type={"button"}
-                    // force a fresh probe before refetching: the page's own read
-                    // would otherwise be answered from the 30s cache, which is
-                    // exactly the stale answer this button exists to escape
-                    onClick={async () => {
-                        await call("provider_status", { refresh: true }).catch(() => {});
-                        reload();
-                    }}
-                    className={"text-blue-400 underline underline-offset-4"}
-                >
-                    re-check
-                </button>
-            </p>
-        </div>
-    );
-}
+// what each provider's key form says and which write-only command it posts to,
+// keyed by `provider_status` id. A row with no entry still gets its tile but no
+// form: falling back to another provider's command would store the key under
+// the wrong secret.
+const KEY_FORMS: Record<string, { hint: string; field: string; placeholder: string; cmd: string }> = {
+    openrouter: {
+        hint: "create a key at openrouter.ai/keys — it funds every call to an OpenRouter model",
+        field: "openrouter api key",
+        placeholder: "sk-or-...",
+        cmd: "set_openrouter_key",
+    },
+    anthropic: {
+        hint: "create a key at console.anthropic.com — it funds every call to an Anthropic model",
+        field: "anthropic api key",
+        placeholder: "sk-ant-...",
+        cmd: "set_anthropic_key",
+    },
+};
 
 // The tile for one provider plus its connection modal.
 //
-// Not ModalShell: that wraps its children in its own <form>, and the OpenRouter
+// Not ModalShell: that wraps its children in its own <form>, and the modal's
 // body is SecretForm, which is a <form>. Nesting them is invalid HTML, and
 // re-implementing SecretForm's write-only convention here to fit ModalShell's
 // action would put the "blank means keep" rule in two places. A native <dialog>
@@ -94,6 +43,7 @@ export default function ProviderModal({
     reload: () => void;
 }) {
     const ref = useRef<HTMLDialogElement>(null);
+    const form = KEY_FORMS[provider.id];
 
     return (
         <>
@@ -138,18 +88,14 @@ export default function ProviderModal({
                 <div className={"flex flex-col gap-4 p-6"}>
                     <h2 className={"font-mono text-xl"}>{provider.name}</h2>
 
-                    {provider.id === "claude-code" ? (
-                        <ClaudeCodeBody enabled={provider.enabled} reload={reload} />
-                    ) : (
+                    {form && (
                         <>
-                            <p className={HINT}>
-                                create a key at openrouter.ai/keys — it funds every model call
-                            </p>
+                            <p className={HINT}>{form.hint}</p>
                             <SecretForm
-                                field={"openrouter api key"}
-                                placeholder={"sk-or-..."}
+                                field={form.field}
+                                placeholder={form.placeholder}
                                 isSet={provider.enabled}
-                                cmd={"set_openrouter_key"}
+                                cmd={form.cmd}
                                 onSaved={() => {
                                     reload();
                                     ref.current?.close();

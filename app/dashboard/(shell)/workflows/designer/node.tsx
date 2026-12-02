@@ -58,7 +58,7 @@ import {
     unpairedInputs,
 } from "./geometry";
 import type { GraphAction } from "./graphReducer";
-import ModelLogo from "./modelLogo";
+import ModelLogo, { modelShortName } from "./modelLogo";
 
 // generic single-io labels ("in"/"out") add no signal over the port marker
 // (◆/○) and its side, so they're hidden — named ports (a/b/prompt/true…) stay
@@ -463,9 +463,9 @@ export default memo(function Node({
         const output = entry.outputs[0];
         const readOnly = node.config.preset === MODEL_PRESET;
         const name = node.config.model || entry.label;
-        // the author prefix ("openai/…") eats the narrow strip — show only
-        // the model segment; the full slug stays in the title tooltip
-        const shortName = name.slice(name.indexOf("/") + 1);
+        // the author prefix ("openai/…", "anthropic:…") eats the narrow strip —
+        // show only the model segment; the full slug stays in the title tooltip
+        const shortName = modelShortName(name);
         return (
             <BlockShell
                 // selection outline rides the outer wrapper (circle + name

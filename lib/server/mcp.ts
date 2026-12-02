@@ -3,11 +3,8 @@
 // metadata → dynamic client registration → PKCE authorization code. Port of
 // the desktop app's mcp.rs.
 //
-// The egress guard is BACK on a hosted server (contract §5). The URL policy is
-// http.ts's: `parseRequestUrl` (scheme-only) plus `assertPublicUrl`, which is a
-// no-op when the operator set SATURN_SELF_HOSTED=1 — there a locally-run MCP
-// server (`hound --http` serves `http://127.0.0.1:8765/mcp`) is the normal case,
-// exactly as on the desktop. Otherwise the server URL comes from an untrusted
+// The URL policy is http.ts's: `parseRequestUrl` (scheme-only) plus the egress
+// guard `assertPublicUrl`, always on. The server URL comes from an untrusted
 // account, and so does everything a server hands back — authorization_servers,
 // the authorization/token/registration endpoints, the PRM resource URL — so
 // every one of those hops must resolve to a public address.

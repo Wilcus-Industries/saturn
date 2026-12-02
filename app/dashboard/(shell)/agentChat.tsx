@@ -398,7 +398,7 @@ export default function AgentChat({
                         >
                             <AsciiSaturn scale={2} sizeClass={"text-[min(9px,2vw)]"} />
                             <h1 className={"font-mono " + (panel ? "text-lg" : "text-2xl md:text-3xl")}>
-                                Say hello to Saturn Agent
+                                Manage your workflows agentically
                             </h1>
                         </div>
                     )}
@@ -408,6 +408,15 @@ export default function AgentChat({
                     <p className={"mx-auto w-full max-w-2xl pb-2 font-mono text-xs text-gray-400"}>
                         <Link href={"/dashboard/settings"} className={"hover:text-foreground"}>
                             connect a model provider in settings →
+                        </Link>
+                    </p>
+                )}
+                {/* connected, but every list came back empty: most often a bad
+                    key (it is not checked on write), so say where to look */}
+                {models && models.length > 0 && models.every((p) => p.models.length === 0) && (
+                    <p className={"mx-auto w-full max-w-2xl pb-2 font-mono text-xs text-gray-400"}>
+                        <Link href={"/dashboard/settings"} className={"hover:text-foreground"}>
+                            couldn&apos;t load models — check your provider key in settings →
                         </Link>
                     </p>
                 )}

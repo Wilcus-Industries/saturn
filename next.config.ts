@@ -1,4 +1,6 @@
 import type { NextConfig } from "next";
+import { PHASE_DEVELOPMENT_SERVER } from "next/constants";
+import { env } from "./lib/server/env";
 
 // Saturn runs as one long-lived Node server (`next start`): the pages are still
 // all "use client", but API routes (better-auth, /api/rpc, /api/events) and the
@@ -15,6 +17,8 @@ import type { NextConfig } from "next";
 //   - img: 'self' + data: (console data-URL images) + Google s2 favicons (the
 //     MCP and model logos). s2/favicons 301s to t*.gstatic.com/faviconV2, so
 //     gstatic must be allowed too or the redirected load is silently blocked.
+//     lh3.googleusercontent.com serves the signed-in account's Google picture
+//     (the chat sidebar's user row).
 //   - connect 'self': model and MCP calls are all server-side; the browser only
 //     talks to its own origin (RPC POSTs and the /api/events EventSource).
 //   - form-action 'self': better-auth's social sign-in posts to our own origin
@@ -30,7 +34,7 @@ function securityHeaders() {
         "object-src 'none'",
         "frame-ancestors 'none'",
         "form-action 'self'",
-        "img-src 'self' data: https://www.google.com https://*.gstatic.com",
+        "img-src 'self' data: https://www.google.com https://*.gstatic.com https://lh3.googleusercontent.com",
         "font-src 'self' data:",
         "style-src 'self' 'unsafe-inline'",
         `script-src 'self' 'unsafe-inline'${isDev ? " 'unsafe-eval'" : ""}`,
@@ -56,4 +60,11 @@ const nextConfig: NextConfig = {
     },
 };
 
-export default nextConfig;
+// `next dev` refuses its own dev assets and the HMR socket to any hostname but
+// the one it was started with, so a dev server reached through its public
+// origin (a tunnel, a tailnet name) renders but never hot-reloads. Allow that
+// one hostname, in dev only; `next build` and `next start` get no entry.
+export default function config(phase: string): NextConfig {
+    if (phase !== PHASE_DEVELOPMENT_SERVER) return nextConfig;
+    return { ...nextConfig, allowedDevOrigins: [new URL(env.baseUrl).hostname] };
+}

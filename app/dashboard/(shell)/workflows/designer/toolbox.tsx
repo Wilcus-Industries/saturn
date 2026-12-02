@@ -60,7 +60,7 @@ const EMPTY_HINT: Partial<Record<NodeCategory, string>> = {
 
 type CategorySection = { category: NodeCategory; heading: string; entries: CatalogEntry[] };
 
-// preset: chip-supplied initial node config + ghost label (openrouter model
+// preset: chip-supplied initial node config + ghost label (per-model
 // chips spawn a "model" node with config.model prefilled; preset: "1" marks
 // the spawned node's name read-only)
 type SpawnPreset = { config: Record<string, string>; label?: string };
@@ -78,7 +78,7 @@ const STAR_NEEDS_PAT = "needs a GitHub token — add one in settings";
 // connected, so it contributes no section at all (see ProviderModels)
 const PROVIDER_HINT: Record<string, string> = {
     openrouter: "add an OpenRouter key in settings to list models",
-    "claude-code": "start the Claude Code server — see settings",
+    anthropic: "add an Anthropic API key in settings to list models",
 };
 
 // grid cell for one model: 48px logo circle over a truncated name
@@ -209,7 +209,6 @@ export default function Toolbox({
     variables,
     models: providers,
     githubLinked,
-    selfHosted,
     onSpawnStart,
     onEditVariable,
     hasEvent,
@@ -224,8 +223,6 @@ export default function Toolbox({
     // this picks the rate-limit hint under the github app heading and disables
     // the one chip that can't run unauthenticated (github-star)
     githubLinked: boolean;
-    // a hosted server never lists a local provider, so it gets no hint either
-    selfHosted: boolean;
     onSpawnStart: SpawnStart;
     // open the secret-variable modal — "new" (the +add row) or an existing row
     // to edit. The modal itself is hosted by the designer (a variable node on
@@ -322,9 +319,7 @@ export default function Toolbox({
         [providers, q],
     );
     // providers with no credential at all — each names its own fix below
-    const missing = Object.keys(PROVIDER_HINT).filter(
-        (id) => (selfHosted || id === "openrouter") && !providers.some((p) => p.provider === id),
-    );
+    const missing = Object.keys(PROVIDER_HINT).filter((id) => !providers.some((p) => p.provider === id));
 
     // match count per group — only surfaced while a query is active
     const groupCounts: Record<string, number> = {

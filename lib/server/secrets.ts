@@ -34,6 +34,8 @@ import { env } from "@/lib/server/env";
  * permanent.
  *
  * - `openrouter-key`   — the user's single BYOK OpenRouter key
+ * - `anthropic-key`    — the user's single BYOK Anthropic API key. User-level,
+ *   like the OpenRouter key: `deleteEntrySecrets` must never sweep it.
  * - `github-pat`       — the single fine-grained read-only PAT the GitHub
  *   poller authenticates with. Like the OpenRouter key it belongs to the user,
  *   not to a registry entry, so `deleteEntrySecrets` must never sweep it.
@@ -54,6 +56,7 @@ export class Secret {
     private constructor(private readonly name: string) {}
 
     static readonly OpenRouterKey = new Secret("openrouter-key");
+    static readonly AnthropicKey = new Secret("anthropic-key");
     // must stay exactly this string — github.rs shipped reading it
     static readonly GithubPat = new Secret("github-pat");
     static McpToken = (id: string) => new Secret(`mcp-token:${id}`);

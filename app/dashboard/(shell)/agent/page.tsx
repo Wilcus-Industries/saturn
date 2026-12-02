@@ -31,7 +31,8 @@ export default function Agent() {
 
     return (
         // The one page that fills the window rather than sitting in the content
-        // column, because the sidebar belongs against the window's left edge.
+        // column, because the sidebar belongs at the window's left edge (a
+        // card held `m-2` off it — the gap is the sidebar's own margin).
         //
         // w-screen off left-1/2 lands on both window edges: the column this
         // breaks out of is centered in <main>, so its center IS the window's
@@ -57,8 +58,7 @@ export default function Agent() {
         >
             {/* the transcript is gated on the SESSION only, never on this fetch:
                 the store already holds the conversation, `load` includes
-                `list_models` (a command that waits on the network and re-probes every
-                30s), and blanking the chat until that lands is what made a turn
+                `list_models` (a command that waits on the network), and blanking the chat until that lands is what made a turn
                 look like it had died on every navigation back here */}
             {sessions && sessionId && (
                 <SessionSidebar

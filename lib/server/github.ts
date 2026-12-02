@@ -127,8 +127,7 @@ const GITHUB_API_VERSION = "2022-11-28";
  */
 // ponytail: every PAT-less user on this server shares one 60 req/hr anonymous
 // budget, so enough tokenless watches starve each other into rate-limit parks;
-// require a PAT for GitHub watches in hosted mode (env.selfHosted false) once
-// that happens.
+// require a PAT for GitHub watches once that happens.
 const ANON_BUDGET = "";
 
 // --- validators -------------------------------------------------------------

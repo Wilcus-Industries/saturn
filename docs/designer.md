@@ -28,8 +28,10 @@ Two things fall out of staying mounted:
   (the chat's "open in designer →" for a workflow the hidden designer holds), and
   it remounts nothing, so it is the only signal the handoff effect gets.
 
-`host.tsx` fans out six RPC calls (`get_workflow`, `list_registry`,
-`saturn_list_sessions`, `list_models`, `has_github_pat`, `server_info`) and passes the results to
+`host.tsx` fans out four RPC calls (`get_workflow`, `list_registry`,
+`saturn_list_sessions`, `has_github_pat`), plus `list_models` on its own fetch
+that is refetched each time the hidden designer is shown again (a key connected
+or cleared in Settings changes it), and passes the results to
 `designer.tsx`, keyed on the workflow id so switching workflows remounts rather
 than re-renders — the graph seeds a reducer at mount. It passes
 `useAsync(..., { live: false })`: a background cron run firing `data-changed`
@@ -143,7 +145,7 @@ tab: each tab shows a match-count badge, and if the active tab has zero hits
 while another has some, a "N matches in {Group} →" hint jumps there. The
 `models` tab renders one headed section per connected provider (`list_models`
 groups them; a provider that isn't connected is absent, and the tab names its fix
-— an OpenRouter key, or starting the local server), each list hundreds of
+— its key, in settings), each list hundreds of
 entries and filtered in one `[providers, q]` memo, counted with plain `.length`
 reads — never run through the other groups' match loops. The blank model chip
 (editable custom slug) sits above the provider sections.
@@ -151,9 +153,9 @@ reads — never run through the other groups' match loops. The blank model chip
 The variables split stays visible on every tab and keeps its 45% max-height even
 when the query filters everything out (empty state: `no variables match "{q}"`).
 
-The `models` tab's empty-state hint names only what this server can connect:
-`host.tsx` passes `server_info.selfHosted` to the toolbox, so a hosted server
-never suggests starting the Claude Code server.
+The `models` tab shows one hint per provider missing from `list_models`
+(`PROVIDER_HINT`, keyed by provider id): an OpenRouter key or an Anthropic API
+key, in settings.
 
 **Disabled chips** use one affordance (`cursor-not-allowed opacity-40`) and one
 prop: `Chip`'s `disabled?: string` — undefined means enabled, a string is the

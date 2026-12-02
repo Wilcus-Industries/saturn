@@ -187,7 +187,7 @@ export const CATALOG_BY_KEY: Record<string, CatalogEntry> = Object.fromEntries(
 
 // per-model toolbox chips spawn a plain "model" node carrying config.preset set
 // to this flag, which flips the node's name to read-only (the slug came from
-// the OpenRouter list, not free-typed — see node.tsx's model branch and
+// a provider's model list, not free-typed — see node.tsx's model branch and
 // toolbox.tsx's ModelChip). Deliberately NOT declared as a ConfigField: a
 // ConfigField named "preset" would surface in the hosted MCP get_catalog and
 // leak an internal UI flag to external agents. Kept as a bare config key.

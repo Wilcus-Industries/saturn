@@ -8,9 +8,7 @@ import ToolListEditor from "./toolListEditor";
 // Saturn's own tools, pinned above the mcp servers in the same card chrome —
 // minus everything that needs a server (no host, no token, no connect) and
 // minus delete: the row is seeded, so the only edits are the per-tool access
-// switches. run_command's working directory is NOT here — it is per chat,
-// picked from the composer. run_command itself is only in the list on a
-// self-hosted server, so its warning rides on its presence, not on a guess.
+// switches.
 export default function BuiltinToolsCard({
     entry,
     onSaved,
@@ -19,7 +17,6 @@ export default function BuiltinToolsCard({
     onSaved: () => void;
 }) {
     const enabledTools = entry.tools.filter((t) => t.enabled).length;
-    const shell = entry.tools.some((t) => t.name === "run_command");
 
     return (
         <div className={"flex flex-col overflow-hidden rounded-xl border border-foreground/15"}>
@@ -64,15 +61,6 @@ export default function BuiltinToolsCard({
                             </button>
                         )}
                     >
-                        {shell && (
-                            <p className={"font-mono text-xs text-gray-400"}>
-                                run_command runs bash on the Saturn server with the privileges of
-                                the account Saturn runs as — there is no sandbox. The working
-                                directory each chat picks below its composer is where the command
-                                starts, not a limit on what it can reach
-                            </p>
-                        )}
-
                         <ToolListEditor initial={entry.tools} fixed />
                     </ModalShell>
                 </div>

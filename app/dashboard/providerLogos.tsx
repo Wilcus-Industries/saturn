@@ -1,8 +1,7 @@
-// The two model providers' marks, as PNGs under public/provider_logos/.
+// The model provider's mark, as a PNG under public/provider_logos/.
 //
-// Same-origin, so `img-src 'self'` already covers them — a remote logo would
-// have meant a CSP edit, and the Google favicon service mcpLogo.tsx uses has no
-// entry for a server running on loopback.
+// Same-origin, so `img-src 'self'` already covers it — a remote logo would have
+// meant a CSP edit.
 //
 // Full-colour art, deliberately unlike icons.tsx's currentColor glyphs: these
 // are brand marks, and recolouring one to match a theme would just make it
@@ -10,7 +9,7 @@
 // which works on an <img> exactly as it does on an <svg>.
 const SOURCES: Record<string, string> = {
     openrouter: "/provider_logos/openrouter.png",
-    "claude-code": "/provider_logos/claude_code.png",
+    anthropic: "/provider_logos/anthropic.png",
 };
 
 // `className` carries the size — every caller already owns a sizing scale

@@ -1,8 +1,7 @@
 import { createServer, type RequestListener, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { env } from "@/lib/server/env";
-import { assertPublicUrl, parseRequestUrl, send } from "@/lib/server/http";
+import { assertPublicUrl, egress, parseRequestUrl, send } from "@/lib/server/http";
 
 // Serves one handler per successive request on loopback. Tests only — the
 // sender must never touch the real network.
@@ -20,17 +19,20 @@ afterEach(() => {
     vi.restoreAllMocks();
 });
 
-describe("http (self-hosted: the desktop's scheme-only policy)", () => {
+// the peers below are loopback servers, which the egress guard refuses — these
+// suites flip its test seam to drive the sender itself
+describe("http (the sender, against a loopback peer)", () => {
     beforeEach(() => {
-        env.selfHosted = true;
+        egress.allowPrivateForTests = true;
         return () => {
-            env.selfHosted = false;
+            egress.allowPrivateForTests = false;
         };
     });
 
-    /** The only thing the self-hosted policy refuses is a non-http scheme —
-     *  including on a redirect hop, which is the case that matters. */
-    it("request urls are scheme checked and otherwise local friendly", async () => {
+    /** `parseRequestUrl` is the scheme-only layer: it refuses a non-http scheme
+     *  — including on a redirect hop, which is the case that matters — and
+     *  leaves private addresses to `assertPublicUrl`. */
+    it("request urls are scheme checked", () => {
         for (const ok of [
             "http://localhost:11434/api/generate", // ollama
             "http://192.168.1.50/", // NAS
@@ -43,8 +45,6 @@ describe("http (self-hosted: the desktop's scheme-only policy)", () => {
         for (const bad of ["file:///etc/passwd", "ftp://example.com/x", "data:text/plain,hi", "not a url"]) {
             expect(() => parseRequestUrl(bad), bad).toThrow();
         }
-        await expect(assertPublicUrl(new URL("http://127.0.0.1/"))).resolves.toBeUndefined();
-        await expect(assertPublicUrl(new URL("http://localhost/"))).resolves.toBeUndefined();
     });
 
     it("rejects bad config before any socket", async () => {
@@ -182,11 +182,7 @@ describe("http (self-hosted: the desktop's scheme-only policy)", () => {
     });
 });
 
-describe("assertPublicUrl (hosted: SATURN_SELF_HOSTED unset)", () => {
-    beforeEach(() => {
-        env.selfHosted = false;
-    });
-
+describe("assertPublicUrl", () => {
     it("refuses literal non-public addresses, v4, v6 and v4-mapped v6", async () => {
         for (const bad of [
             "http://127.0.0.1/",

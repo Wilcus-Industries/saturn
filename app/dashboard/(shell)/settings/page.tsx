@@ -64,7 +64,7 @@ export default function Settings() {
         async () =>
             Promise.all([
                 call<RegistryEntryRow[]>("list_registry"),
-                call<ProviderStatus[]>("provider_status", { refresh: false }),
+                call<ProviderStatus[]>("provider_status"),
                 call<boolean>("has_github_pat"),
             ]),
         [],

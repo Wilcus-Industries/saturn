@@ -1,7 +1,7 @@
 import { createServer, type IncomingMessage, type RequestListener, type Server } from "node:http";
-import { afterEach, describe, expect, it } from "vitest";
+import type { AddressInfo } from "node:net";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { McpToolParam } from "@/lib/workflow";
-import { env } from "@/lib/server/env";
 import {
     type Delta,
     type StreamToolCall,
@@ -264,24 +264,24 @@ describe("the SSE decoder", () => {
 
 // --- against a real socket ---------------------------------------------------
 //
-// Claude Code's chat URL is a fixed loopback port, which is what lets these run
-// the whole client — resolve, body dialect, bearer, fetch, stream — with no
-// injectable URL. providers.test.ts takes the same port, possibly in parallel.
+// OpenRouter's chat URL is a const, so these run the whole client — body
+// dialect, bearer, fetch, stream — by pointing that one origin at a loopback
+// peer. Nothing here reaches the network: a request for any other origin fails
+// the test instead of leaving the machine.
 
-async function listen8787(handler: RequestListener): Promise<Server> {
-    for (;;) {
-        const server = createServer(handler);
-        try {
-            await new Promise<void>((ok, fail) => {
-                server.once("error", fail);
-                server.listen(8787, "127.0.0.1", ok);
-            });
-            return server;
-        } catch (e) {
-            if ((e as NodeJS.ErrnoException).code !== "EADDRINUSE") throw e;
-            await new Promise((r) => setTimeout(r, 50));
-        }
-    }
+const realFetch = globalThis.fetch;
+const MODEL = "anthropic/claude-opus-4";
+
+async function peer(handler: RequestListener): Promise<Server> {
+    const server = createServer(handler);
+    await new Promise<void>((ok) => server.listen(0, "127.0.0.1", ok));
+    const { port } = server.address() as AddressInfo;
+    vi.stubGlobal("fetch", (input: string | URL | Request, init?: RequestInit) => {
+        const url = new URL(input instanceof Request ? input.url : input);
+        if (url.origin !== "https://openrouter.ai") throw new Error(`unexpected fetch to ${url.origin}`);
+        return realFetch(`http://127.0.0.1:${port}${url.pathname}`, init);
+    });
+    return server;
 }
 
 const readBody = async (req: IncomingMessage) => {
@@ -290,31 +290,18 @@ const readBody = async (req: IncomingMessage) => {
     return JSON.parse(s);
 };
 
-describe("over the wire (Claude Code, self-hosted)", { timeout: 30_000 }, () => {
-    const selfHosted = env.selfHosted;
+describe("over the wire", { timeout: 30_000 }, () => {
     let server: Server | null = null;
     afterEach(() => {
-        env.selfHosted = selfHosted;
+        vi.unstubAllGlobals();
         server?.close();
         server?.closeAllConnections();
         server = null;
     });
 
-    it("is refused outright when not self-hosted", async () => {
-        env.selfHosted = false;
-        const req = { model: "claude-code/opus", system: "", tools: [], reasoning: null };
-        await expect(chatComplete("k", { ...req, messages: [], outputImage: false })).rejects.toThrow(
-            "not available on this server",
-        );
-        await expect(streamChat("k", { ...req, messages: [], signal: null }, () => {})).rejects.toThrow(
-            "not available on this server",
-        );
-    });
-
-    it("chatComplete sends the dialect the slug picked and decodes the reply", async () => {
-        env.selfHosted = true;
+    it("chatComplete sends the slug as stored, with OpenRouter's own body keys, and decodes the reply", async () => {
         let seen: { auth?: string; url?: string; body?: Record<string, unknown> } = {};
-        server = await listen8787(async (req, res) => {
+        server = await peer(async (req, res) => {
             seen = { auth: req.headers.authorization, url: req.url, body: await readBody(req) };
             res.writeHead(200, { "content-type": "application/json" }).end(
                 JSON.stringify({
@@ -324,8 +311,8 @@ describe("over the wire (Claude Code, self-hosted)", { timeout: 30_000 }, () => 
                 }),
             );
         });
-        const out = await chatComplete("saturn", {
-            model: "claude-code/opus",
+        const out = await chatComplete("sk-or-test", {
+            model: MODEL,
             system: "sys",
             messages: [
                 { role: "user", content: "hi" },
@@ -343,7 +330,6 @@ describe("over the wire (Claude Code, self-hosted)", { timeout: 30_000 }, () => 
                 { role: "assistant", content: "done", toolCalls: [] },
             ],
             tools: [spec(A, "get/price")],
-            // both are OpenRouter's own keys — Claude Code gets neither
             outputImage: true,
             reasoning: "high",
         });
@@ -352,11 +338,13 @@ describe("over the wire (Claude Code, self-hosted)", { timeout: 30_000 }, () => 
             images: [],
             toolCalls: [{ id: "call_9", entryId: A, toolName: "get/price", arguments: "{}" }],
         });
-        expect(seen.url).toBe("/v1/chat/completions");
-        expect(seen.auth).toBe("Bearer saturn");
+        expect(seen.url).toBe("/api/v1/chat/completions");
+        expect(seen.auth).toBe("Bearer sk-or-test");
         expect(seen.body).toEqual({
-            model: "opus", // the prefix stripped, once
+            model: MODEL, // exactly as the graph stored it
             max_tokens: 8192,
+            modalities: ["image", "text"],
+            reasoning: toReasoningParam("high"),
             tools: [{ type: "function", function: { name: "get_price", parameters: { type: "object" } } }],
             messages: [
                 { role: "system", content: "sys" },
@@ -378,30 +366,28 @@ describe("over the wire (Claude Code, self-hosted)", { timeout: 30_000 }, () => 
     });
 
     it("chatComplete names the provider on a 401", async () => {
-        env.selfHosted = true;
-        server = await listen8787((_req, res) => {
+        server = await peer((_req, res) => {
             res.writeHead(401, { "content-type": "application/json" }).end('{"error":{"message":"bad key"}}');
         });
         await expect(
-            chatComplete("x", { model: "claude-code/opus", system: "", messages: [], tools: [], outputImage: false, reasoning: null }),
-        ).rejects.toThrow("model call failed: Claude Code rejected your API key (401) — bad key");
+            chatComplete("x", { model: MODEL, system: "", messages: [], tools: [], outputImage: false, reasoning: null }),
+        ).rejects.toThrow("model call failed: OpenRouter rejected your API key (401) — bad key");
     });
 
     // a key with a CR/LF in it makes fetch throw before sending, and that
     // TypeError quotes the header value; the error reaches run logs and the client
     it("never echoes a malformed key", async () => {
-        env.selfHosted = true;
+        server = await peer((_req, res) => void res.end());
         const err = await chatComplete("SECRET\r\nx", {
-            model: "claude-code/opus", system: "", messages: [], tools: [], outputImage: false, reasoning: null,
+            model: MODEL, system: "", messages: [], tools: [], outputImage: false, reasoning: null,
         }).catch((e: Error) => e.message);
         expect(err).toMatch(/^model call failed: /);
         expect(err).not.toContain("SECRET");
     });
 
     it("streamChat streams deltas and returns the accumulated calls", async () => {
-        env.selfHosted = true;
         let body: Record<string, unknown> = {};
-        server = await listen8787(async (req, res) => {
+        server = await peer(async (req, res) => {
             body = await readBody(req);
             res.writeHead(200, { "content-type": "text/event-stream" });
             res.write('data: {"choices":[{"delta":{"reasoning":"think"}}]}\n\n');
@@ -411,9 +397,9 @@ describe("over the wire (Claude Code, self-hosted)", { timeout: 30_000 }, () => 
         });
         const deltas: Delta[] = [];
         const calls = await streamChat(
-            "saturn",
+            "sk-or-test",
             {
-                model: "claude-code/opus",
+                model: MODEL,
                 system: "sys",
                 messages: [{ role: "assistant", content: "prev", tool_calls: [] }],
                 tools: [],
@@ -428,9 +414,10 @@ describe("over the wire (Claude Code, self-hosted)", { timeout: 30_000 }, () => 
         ]);
         expect(calls).toEqual([{ id: "c1", name: "x", arguments: "{}" }]);
         expect(body).toEqual({
-            model: "opus",
+            model: MODEL,
             max_tokens: 8192,
             stream: true,
+            reasoning: toReasoningParam("low"),
             messages: [
                 { role: "system", content: "sys" },
                 { role: "assistant", content: "prev" },
@@ -439,8 +426,7 @@ describe("over the wire (Claude Code, self-hosted)", { timeout: 30_000 }, () => 
     });
 
     it("streamChat unwinds with no calls when stopped mid-stream", async () => {
-        env.selfHosted = true;
-        server = await listen8787((_req, res) => {
+        server = await peer((_req, res) => {
             res.writeHead(200, { "content-type": "text/event-stream" });
             res.write('data: {"choices":[{"delta":{"content":"partial"}}]}\n\n');
             res.write('data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c1","function":{"name":"x"}}]}}]}\n\n');
@@ -449,8 +435,8 @@ describe("over the wire (Claude Code, self-hosted)", { timeout: 30_000 }, () => 
         const stop = new AbortController();
         const seen: string[] = [];
         const calls = await streamChat(
-            "saturn",
-            { model: "claude-code/opus", system: "", messages: [], tools: [], reasoning: null, signal: stop.signal },
+            "sk-or-test",
+            { model: MODEL, system: "", messages: [], tools: [], reasoning: null, signal: stop.signal },
             (d) => {
                 seen.push(d.text);
                 stop.abort();

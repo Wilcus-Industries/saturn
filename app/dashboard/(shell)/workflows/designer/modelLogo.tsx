@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { RobotLine } from "@/app/dashboard/icons";
-import ProviderLogo from "@/app/dashboard/providerLogos";
+import { ANTHROPIC_MODEL_PREFIX } from "@/lib/agent";
 
 // OpenRouter model ids are "<author>/<slug>" — map known authors to an apex
 // domain for the same Google s2 favicon lookup mcpLogo.tsx uses. s2 serves a
@@ -32,13 +32,28 @@ const AUTHOR_DOMAINS: Record<string, string> = {
     "z-ai": "z.ai",
 };
 
+// An Anthropic API id ("anthropic:claude-…") has no author segment, so the
+// prefix itself names the company. Resolved here rather than by a provider prop
+// so every caller (toolbox chip, canvas circle, composer, spawn ghost) gets it
+// and the memoized Node stays slug-only.
 export const modelAuthorDomain = (slug: string): string | null =>
-    AUTHOR_DOMAINS[slug.split("/")[0]] ?? null;
+    slug.startsWith(ANTHROPIC_MODEL_PREFIX)
+        ? AUTHOR_DOMAINS.anthropic
+        : (AUTHOR_DOMAINS[slug.split("/")[0]] ?? null);
+
+// the slug minus whatever names its maker, for a narrow label where the logo
+// already says it: "openai/gpt-4o" → "gpt-4o", "anthropic:claude-opus-5-5" →
+// "claude-opus-5-5". The prefix is stripped exactly once, like the server does;
+// a slug with neither keeps its full text.
+export const modelShortName = (slug: string): string =>
+    slug.startsWith(ANTHROPIC_MODEL_PREFIX)
+        ? slug.slice(ANTHROPIC_MODEL_PREFIX.length)
+        : slug.slice(slug.indexOf("/") + 1);
 
 // literal classes for Tailwind
 const PX = { 16: "h-4 w-4", 32: "h-8 w-8", 48: "h-12 w-12", 54: "h-[54px] w-[54px]" } as const;
 
-// company favicon for an openrouter model slug; unknown author or a failed
+// company favicon for a model slug (either provider); unknown author or a failed
 // favicon load falls back to a generic robot icon
 export default function ModelLogo({
     slug,
@@ -52,13 +67,6 @@ export default function ModelLogo({
     // track the failing domain (not a boolean) so an editable node whose
     // slug changes to a new author retries the favicon
     const [failed, setFailed] = useState<string | null>(null);
-
-    // the local Claude Code server has no domain to look a favicon up by, so it
-    // brings its own mark. Before AUTHOR_DOMAINS: "claude-code" is an author
-    // segment like any other and would otherwise fall through to the robot.
-    if (slug.split("/")[0] === "claude-code") {
-        return <ProviderLogo id={"claude-code"} name={name} className={PX[size]} />;
-    }
 
     const domain = modelAuthorDomain(slug);
 

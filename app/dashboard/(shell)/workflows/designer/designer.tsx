@@ -69,10 +69,8 @@ import WebhookPopover from "./webhookPopover";
 // the `>=` at the use site, not `>`.
 const MAX_SAMPLE_CHARS = 500_000;
 
-// one model row as `list_models` returns it — a Claude Code row rides here too,
-// already prefixed (that struct is the one with rename_all, so these keys really
-// are camelCase). Declared here rather than imported: the old
-// lib/openrouter.server.ts is gone.
+// one model row as `list_models` returns it. Declared here rather than
+// imported: the old lib/openrouter.server.ts is gone.
 export type Model = {
     id: string;
     name: string;
@@ -82,9 +80,8 @@ export type Model = {
 
 // `list_models`' whole return: the catalogue, grouped by provider. A provider
 // that is NOT connected is absent from the array — that is the "hide the section"
-// rule, so no caller branches on credentials, and nothing here re-derives the
-// `claude-code/` prefix. Present with an empty `models` is the other state:
-// connected, fetch failed.
+// rule, so no caller branches on credentials. Present with an empty `models` is
+// the other state: connected, fetch failed.
 export type ProviderModels = {
     provider: string;
     label: string;
@@ -130,7 +127,6 @@ export default function Designer({
     variables,
     models,
     githubLinked,
-    selfHosted,
     onRegistryChange,
 }: {
     // this designer is the surface the user is looking at. False means the host
@@ -153,8 +149,6 @@ export default function Designer({
     // is not polled at all without one, so it also greys that chip out and warns
     // on an already-placed star node.
     githubLinked: boolean;
-    // server_info's flag: only a self-hosted server can have local providers
-    selfHosted: boolean;
     // the variable modal writes to the registry; the page owns that fetch
     onRegistryChange: () => void;
 }) {
@@ -177,8 +171,7 @@ export default function Designer({
         return map;
     }, [userCatalog, nodeTypeKey]);
 
-    // both maps flatten across every provider — a graph's model slug can come
-    // from either, and the ids can't collide (one carries the claude-code/ prefix)
+    // both maps flatten across every provider
     // slug → output modalities, driving the agent node's output select
     const modelModalities = useMemo(
         () => new Map(models.flatMap((p) => p.models).map((m) => [m.id, m.outputModalities])),
@@ -534,7 +527,7 @@ export default function Designer({
         key: string;
         x: number;
         y: number;
-        // preset from the toolbox chip (openrouter model chips prefill
+        // preset from the toolbox chip (per-model chips prefill
         // config.model and show the model's display name on the ghost)
         config?: Record<string, string>;
         label?: string;
@@ -1151,7 +1144,6 @@ export default function Designer({
                     variables={variables}
                     models={models}
                     githubLinked={githubLinked}
-                    selfHosted={selfHosted}
                     hasEvent={events.length > 0}
                     onSpawnStart={(key, x, y, preset) =>
                         setSpawn({ key, x, y, config: preset?.config, label: preset?.label })

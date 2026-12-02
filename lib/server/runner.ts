@@ -4,7 +4,7 @@
 // (lib/scheduler.server.ts).
 //
 // This is also where the interpreter's effects are wired to the real clients —
-// `integrations.execute`, `openrouter.chatComplete`, `mcp.callTool` /
+// `integrations.execute`, `models.chatComplete`, `mcp.callTool` /
 // `memory.executeMemoryTool`, and the saturn-agent turn. The seam stays a
 // parameter rather than a hard-coded call so the golden fixtures keep driving
 // the same walk with deterministic stubs.
@@ -33,8 +33,9 @@ import { execute } from "@/lib/server/integrations";
 import { type Effects, runWorkflow } from "@/lib/server/interpreter";
 import { callTool, McpAuthRequired } from "@/lib/server/mcp";
 import { executeMemoryTool, memoryToolSpecs } from "@/lib/server/memory";
-import { chatComplete, type ToolSpec } from "@/lib/server/openrouter";
-import { OPENROUTER, resolve, validModelId } from "@/lib/server/providers";
+import { chatComplete, type ModelCred } from "@/lib/server/models";
+import type { ToolSpec } from "@/lib/server/openrouter";
+import { ANTHROPIC, type Provider, resolveModel, validModelId } from "@/lib/server/providers";
 import {
     buildUserCatalog,
     type Entry,
@@ -86,25 +87,25 @@ const MAX_IMAGE_DATA_URL = 4_194_304;
 
 // --- the effects -------------------------------------------------------------
 
+/** The account a provider's key is stored under. Also what `list_models` and
+ *  `provider_status` check, so "connected" means exactly "modelKey succeeds". */
+export const providerSecret = (p: Provider): Secret =>
+    p.id === ANTHROPIC.id ? Secret.AnthropicKey : Secret.OpenRouterKey;
+
 /**
- * The bearer for one chat call, chosen by the model slug. Claude Code binds to
- * loopback and refuses to start off-loopback without a key of its own, so there
- * is nothing to authenticate and any string does; OpenRouter is BYOK — no
- * platform key, no credits ledger, no fallback — and a missing key is a
- * user-facing error here, at the point of use. This is the only read of the
- * OpenRouter key: memory search is a local full-text index with no key at all,
- * so a turn on a local provider never needs one. `resolve` throws for a Claude
- * Code slug on a server that is not self-hosted.
- *
- * That error names the *model*, not OpenRouter, because the slug is what chose
- * the provider: nothing is wrong with the install, the user picked a model from
- * a provider they have not connected, and the fix is either key or model.
+ * The credential for a chat call: which provider serves `slug`
+ * (`providers.resolveModel`), the model id that goes on its wire, and the
+ * user's own key for that provider. BYOK — no platform key, no credits ledger,
+ * no fallback to the other provider — so a missing key is a user-facing error
+ * here, at the point of use. This is the only read of a model key for a model
+ * call; `list_models` reads the Anthropic key once to fetch that key's own
+ * catalogue. Memory search is a local full-text index and needs none.
  */
-export async function modelKey(userId: string, model: string): Promise<string> {
-    if (resolve(model)[0].id !== OPENROUTER.id) return "saturn";
-    const key = await get(userId, Secret.OpenRouterKey);
+export async function modelKey(userId: string, slug: string): Promise<ModelCred> {
+    const { provider, model } = resolveModel(slug);
+    const key = await get(userId, providerSecret(provider));
     if (key === null) throw new Error("no connected provider for this model: connect one in settings");
-    return key;
+    return { provider, model, key };
 }
 
 const writeMismatch = (name: string) =>
@@ -249,8 +250,8 @@ async function agentTurn(userId: string, rows: Entry[], req: Request): Promise<T
         specs.unshift(...memoryToolSpecs(req.memoryId));
     }
 
-    const apiKey = await modelKey(userId, req.model);
-    const { content, toolCalls, images } = await chatComplete(apiKey, {
+    const cred = await modelKey(userId, req.model);
+    const { content, toolCalls, images, native } = await chatComplete(cred, {
         model: req.model,
         system,
         messages: req.messages,
@@ -263,7 +264,15 @@ async function agentTurn(userId: string, rows: Entry[], req: Request): Promise<T
     // the image rides its own field so the content cap never touches the data
     // URL; an oversized one is dropped and the loop falls back to text
     const image = req.outputImage ? (images.find((u) => u.length <= MAX_IMAGE_DATA_URL) ?? null) : null;
-    return { content: content.slice(0, MAX_MODEL_CONTENT), toolCalls, image };
+    // `native` (the provider's verbatim reply, thinking blocks included) rides
+    // back untouched so the loop can replay it on the next turn; absent, not
+    // undefined, when the provider sets none
+    return {
+        content: content.slice(0, MAX_MODEL_CONTENT),
+        toolCalls,
+        image,
+        ...(native !== undefined ? { native } : {}),
+    };
 }
 
 // --- one run -----------------------------------------------------------------
@@ -377,8 +386,8 @@ export async function executeRun(
                 const req: TurnRequest = {
                     sessionId,
                     model: turn.model,
-                    // openrouter's toReasoningParam is the allowlist — a blank or
-                    // unknown mode drops the parameter, same as the agent node
+                    // the model client allowlists it — a blank or unknown mode
+                    // leaves the model default, same as the agent node
                     reasoning: turn.reasoning,
                     text: turn.prompt,
                     workflowId: wf.id,

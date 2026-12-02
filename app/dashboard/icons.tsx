@@ -102,6 +102,10 @@ export const CodeBranch = icon(
     "M64 80h32v352H64zM80 240h288v32H80zM352 80h32v192h-32zM28 80a52 52 0 1 1 104 0a52 52 0 1 1-104 0zM28 432a52 52 0 1 1 104 0a52 52 0 1 1-104 0zM316 80a52 52 0 1 1 104 0a52 52 0 1 1-104 0z",
 );
 
+// a plain cross, bars the weight of PanelLeft's frame so the two sit side by
+// side in the chat sidebar's header as one set
+export const Plus = icon("0 0 512 512", "M232 72h48v160h160v48H280v160h-48V280H72v-48h160z");
+
 // a window with its left pane shaded — the chat sidebar's collapse toggle.
 // Drawn here like CodeBranch: the outer frame winds clockwise, the hole inside
 // it counter-clockwise (nonzero fill cuts it out), the pane clockwise again.

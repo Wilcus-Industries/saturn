@@ -15,6 +15,15 @@ export const MAX_GRANTED_SKILLS = 10;
 // the chat and the node cannot disagree.
 export const DEFAULT_MODEL = "anthropic/claude-sonnet-4.5";
 
+// how a model slug names its provider. A slug that starts with this prefix is
+// an Anthropic API model id (`anthropic:claude-…`): the server strips the prefix
+// exactly once and sends the rest to api.anthropic.com
+// (lib/server/providers.ts `resolveModel`). Every other slug is an OpenRouter
+// slug and goes on the wire as stored — including OpenRouter's own
+// `anthropic/…` slugs, which have a slash where this has a colon. Client-safe
+// because the designer and the composer read it to pick a logo and a label.
+export const ANTHROPIC_MODEL_PREFIX = "anthropic:";
+
 // sentinel toolName of the MCP server grant chip (node type "mcp:<uuid>:*"
 // — the only mcp node type the catalog emits). It resolves like any tool
 // ref but expands server-side to the server's every enabled + callable tool

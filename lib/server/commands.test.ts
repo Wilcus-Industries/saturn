@@ -6,21 +6,22 @@
 // hand-off).
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { subscribe } from "@/lib/server/bus";
 import { commands } from "@/lib/server/commands";
-import { env } from "@/lib/server/env";
+import { egress } from "@/lib/server/http";
+import { get, Secret } from "@/lib/server/secrets";
 import { createWorkflow } from "@/lib/server/store";
 import { testUser } from "@/lib/server/testing";
 
 // main.rs's generate_handler! list, minus autostart_enabled / set_autostart
-// (a macOS login item — not ported)
+// (a macOS login item — not ported), plus the Anthropic key pair
 const MAIN_RS = [
     "list_workflows", "get_workflow", "create_workflow", "update_workflow", "save_workflow", "validate_graph",
     "set_workflow_active", "delete_workflow", "list_runs", "test_run", "stop_run", "saturn_send", "saturn_stop",
     "saturn_list_sessions", "saturn_create_session", "saturn_rename_session", "saturn_delete_session",
-    "saturn_get_messages", "saturn_save_tools", "saturn_cwd", "saturn_branch", "saturn_set_cwd",
-    "has_openrouter_key", "set_openrouter_key", "has_github_pat", "set_github_pat", "list_models",
+    "saturn_get_messages", "saturn_save_tools",
+    "has_openrouter_key", "set_openrouter_key", "has_anthropic_key", "set_anthropic_key", "has_github_pat", "set_github_pat", "list_models",
     "provider_status", "list_registry", "save_mcp_server", "save_skill", "import_skill", "save_memory_store",
     "save_variable", "delete_registry_entry", "discover_mcp_tools", "list_memory_items", "count_memory_items",
     "delete_memory_item", "wipe_memory_store",
@@ -37,10 +38,8 @@ const PRINT_GRAPH = {
 };
 
 describe("surface", () => {
-    it("has every main.rs command, plus server_info and the webhook pair", () => {
-        expect(Object.keys(commands).sort()).toEqual(
-            [...MAIN_RS, "server_info", "webhook_url", "rotate_webhook_secret"].sort(),
-        );
+    it("has every main.rs command that survived the port, plus the webhook pair", () => {
+        expect(Object.keys(commands).sort()).toEqual([...MAIN_RS, "webhook_url", "rotate_webhook_secret"].sort());
     });
 });
 
@@ -69,6 +68,10 @@ describe("malformed args", () => {
         await expect(call(u, "set_openrouter_key", { value: "x".repeat(4097), clear: false })).rejects.toThrow(
             "Key too long",
         );
+        await expect(call(u, "set_anthropic_key", { value: "k" })).rejects.toThrow("Invalid argument: clear");
+        await expect(call(u, "set_anthropic_key", { value: "x".repeat(4097), clear: false })).rejects.toThrow(
+            "Key too long",
+        );
         await expect(call(u, "saturn_send", { sessionId: UNKNOWN, model: 1, text: "hi" })).rejects.toThrow(
             "Invalid argument: model",
         );
@@ -89,22 +92,73 @@ describe("malformed args", () => {
         expect(wf.graph).toEqual({ nodes: [], edges: [] });
     });
 
-    it("a blank secret keeps, clear removes", async () => {
+    it.each(["openrouter", "anthropic"])("a blank %s key keeps, clear removes", async (p) => {
         const u = await testUser();
-        await call(u, "set_openrouter_key", { value: " sk-1 \n", clear: false });
-        expect(await call(u, "has_openrouter_key")).toBe(true);
-        await call(u, "set_openrouter_key", { value: "   ", clear: false });
-        expect(await call(u, "has_openrouter_key")).toBe(true);
-        await call(u, "set_openrouter_key", { value: null, clear: true });
-        expect(await call(u, "has_openrouter_key")).toBe(false);
+        await call(u, `set_${p}_key`, { value: " sk-1 \n", clear: false });
+        expect(await call(u, `has_${p}_key`)).toBe(true);
+        // trimmed before it is stored
+        expect(await get(u, p === "anthropic" ? Secret.AnthropicKey : Secret.OpenRouterKey)).toBe("sk-1");
+        await call(u, `set_${p}_key`, { value: "   ", clear: false });
+        expect(await call(u, `has_${p}_key`)).toBe(true);
+        await call(u, `set_${p}_key`, { value: null, clear: true });
+        expect(await call(u, `has_${p}_key`)).toBe(false);
     });
 
-    it("hides the local provider when hosted", async () => {
+    it("lists one tile per provider in fixed order, and no models without a key", async () => {
         const u = await testUser();
-        expect(await call(u, "provider_status", { refresh: false })).toEqual([
+        expect(await call(u, "provider_status")).toEqual([
             { id: "openrouter", name: "OpenRouter", enabled: false },
+            { id: "anthropic", name: "Anthropic", enabled: false },
         ]);
         expect(await call(u, "list_models")).toEqual([]);
+        await call(u, "set_anthropic_key", { value: "sk-ant-1", clear: false });
+        expect(await call(u, "provider_status")).toEqual([
+            { id: "openrouter", name: "OpenRouter", enabled: false },
+            { id: "anthropic", name: "Anthropic", enabled: true },
+        ]);
+    });
+
+    /** One group per CONNECTED provider, in PROVIDERS order; each catalogue
+     *  fetch fails on its own (a failed one is a present group with no models). */
+    it("list_models groups per connected provider", async () => {
+        const seen: string[] = [];
+        const anthropicKeys: (string | null)[] = [];
+        const spy = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+            const url = new URL(input instanceof Request ? input.url : input);
+            seen.push(url.origin + url.pathname);
+            expect(init?.redirect).toBe("manual");
+            if (url.origin === "https://openrouter.ai") return new Response("down", { status: 503 });
+            if (url.origin === "https://api.anthropic.com" && url.pathname === "/v1/models") {
+                anthropicKeys.push(new Headers(init?.headers).get("authorization"));
+                return Response.json({
+                    data: [{ type: "model", id: "claude-x", display_name: "Claude X", created_at: "2026-01-01T00:00:00Z", max_tokens: 8192, capabilities: null }],
+                    has_more: false,
+                    first_id: null,
+                    last_id: null,
+                });
+            }
+            throw new Error(`unexpected fetch to ${url.href}`);
+        });
+        try {
+            const only = await testUser();
+            const key = `sk-ant-${Math.random()}`; // the list is cached per key
+            await call(only, "set_anthropic_key", { value: key, clear: false });
+            const claude = { id: "anthropic:claude-x", name: "Claude X", outputModalities: ["text"], supportsReasoning: false };
+            expect(await call(only, "list_models")).toEqual([{ provider: "anthropic", label: "Anthropic", models: [claude] }]);
+            // the user's own key went upstream, and OpenRouter was never asked
+            expect(anthropicKeys).toEqual([`Bearer ${key}`]);
+            expect(seen).toEqual(["https://api.anthropic.com/v1/models"]);
+
+            const both = await testUser();
+            await call(both, "set_openrouter_key", { value: "sk-or-1", clear: false });
+            await call(both, "set_anthropic_key", { value: `sk-ant-${Math.random()}`, clear: false });
+            expect(await call(both, "list_models")).toEqual([
+                { provider: "openrouter", label: "OpenRouter", models: [] },
+                { provider: "anthropic", label: "Anthropic", models: [claude] },
+            ]);
+        } finally {
+            spy.mockRestore();
+        }
     });
 });
 
@@ -203,7 +257,7 @@ describe("test_run", () => {
         const server = createServer((_req, res) => void setTimeout(() => res.end("ok"), 300));
         await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
         const port = (server.address() as AddressInfo).port;
-        env.selfHosted = true; // loopback
+        egress.allowPrivateForTests = true; // the peer is loopback
         const u = await testUser();
         const wf = (await call(u, "create_workflow", {
             name: "slow",
@@ -247,7 +301,7 @@ describe("test_run", () => {
             const texts = seen.filter(([n]) => n === "run-log").map(([, p]) => p.text);
             expect(texts).not.toContain("reached");
         } finally {
-            env.selfHosted = false;
+            egress.allowPrivateForTests = false;
             server.close();
         }
     });
@@ -263,7 +317,7 @@ describe("test_run", () => {
             const finished = seen.filter(([n]) => n === "run-finished").map(([, p]) => p.status);
             expect(finished).toEqual(["success", "success"]);
         } finally {
-            env.selfHosted = false;
+            egress.allowPrivateForTests = false;
             server.close();
         }
     });
@@ -273,7 +327,7 @@ describe("discover_mcp_tools", () => {
     const servers: Server[] = [];
     afterEach(() => {
         for (const s of servers.splice(0)) s.close();
-        env.selfHosted = false;
+        egress.allowPrivateForTests = false;
     });
 
     /** An MCP server that serves "Bearer good" and 401s everything else, and is
@@ -323,7 +377,7 @@ describe("discover_mcp_tools", () => {
         }) as Promise<string>;
 
     it("counts, hands off to OAuth, or reports a rejected manual token", async () => {
-        env.selfHosted = true; // the peer is loopback
+        egress.allowPrivateForTests = true; // the peer is loopback
         const origin = await peer();
         const u = await testUser();
 

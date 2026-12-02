@@ -29,13 +29,13 @@
 // `background.ts`'s, started from instrumentation.ts.
 import { UUID_RE } from "@/lib/registry";
 import { emit } from "@/lib/server/bus";
-import { env } from "@/lib/server/env";
 import { subscriptionsChanged } from "@/lib/server/events";
 import { beginMcpConnect, rotateWebhookSecret, webhookUrl } from "@/lib/server/inbound";
 import { discoverTools, McpAuthRequired } from "@/lib/server/mcp";
 import { countMemoryItems, deleteMemoryItem, listMemoryItems, wipeMemoryStore } from "@/lib/server/memory";
+import { listModels as anthropicModels } from "@/lib/server/anthropic";
 import { listModels, type Model } from "@/lib/server/openrouter";
-import { CLAUDE_CODE, OPENROUTER, probeClaudeCode } from "@/lib/server/providers";
+import { ANTHROPIC, type Provider, PROVIDERS } from "@/lib/server/providers";
 import {
     deleteEntry,
     freshMcpToken,
@@ -51,7 +51,7 @@ import {
     setMcpTools,
     setSaturnTools,
 } from "@/lib/server/registry";
-import { executeRun } from "@/lib/server/runner";
+import { executeRun, providerSecret } from "@/lib/server/runner";
 import {
     cancelSession,
     createSession,
@@ -59,12 +59,9 @@ import {
     getMessages,
     listSessions,
     renameSession,
-    saturnBranch,
-    saturnCwd,
     sendTurn,
-    setSessionCwd,
 } from "@/lib/server/saturn";
-import { has, Secret, set } from "@/lib/server/secrets";
+import { get, has, Secret, set } from "@/lib/server/secrets";
 import {
     createWorkflowWith,
     deleteWorkflow,
@@ -139,7 +136,7 @@ function parseMeta(name: string, emoji: string | null, description: string | nul
  * Trim, then cap. Both halves matter:
  *
  * - a key pasted with a trailing newline is stored verbatim otherwise, and then
- *   fails at OpenRouter as an opaque 401 that looks nothing like its cause;
+ *   fails at the provider as an opaque 401 that looks nothing like its cause;
  * - trimming to empty means "keep the stored value", which is the write-only
  *   convention's blank case — so whitespace-only input correctly changes nothing.
  *
@@ -171,20 +168,22 @@ const testRuns = (g.__saturnTestRunSets ??= new Map<string, Set<AbortController>
 // --- models ----------------------------------------------------------------------
 
 /** One provider's slice of the model picker — `Provider.id` and `Provider.name`
- *  verbatim, so the client never re-derives the `claude-code/` slug prefix that
- *  `providers.resolve` owns. */
+ *  verbatim. */
 type ProviderModels = { provider: string; label: string; models: Model[] };
 
-/** One tile in Settings' provider grid. `enabled` means connected: a stored key
- *  for OpenRouter, a reachable local server for Claude Code. */
+/** One tile in Settings' provider grid. `enabled` means connected: a stored
+ *  key. */
 type ProviderStatus = { id: string; name: string; enabled: boolean };
+
+/** One provider's catalogue on this user's key. OpenRouter's is public and
+ *  needs none; Anthropic's is authenticated (and cached per key there). */
+function providerModels(p: Provider, key: string): Promise<Model[]> {
+    return p.id === ANTHROPIC.id ? anthropicModels(key) : listModels();
+}
 
 // --- the command map ---------------------------------------------------------------
 
 export const commands: Record<string, (userId: string, args: Args) => Promise<unknown>> = {
-    /** What this server allows, for the pages that hide the shell, cwd and local providers when hosted. */
-    server_info: async () => ({ selfHosted: env.selfHosted }),
-
     // --- workflows ---
 
     /** The workflow list, each card carrying its newest run. Does NOT include
@@ -325,15 +324,9 @@ export const commands: Record<string, (userId: string, args: Args) => Promise<un
      *  allowlist: the same `parseTools` trust boundary, the same
      *  `{name, access, enabled}` submission, the same tri-state. The list
      *  arrives whole, so a tool the client drops is simply off — and one it
-     *  invents (or `run_command` on a hosted server) is discarded by
-     *  `saturn.mergeTools`, both as it is stored and as it is read. */
+     *  invents is discarded by `saturn.mergeTools`, both as it is stored and as
+     *  it is read. */
     saturn_save_tools: async (u, a) => setSaturnTools(u, parseTools(str(a, "tools"))),
-
-    // the chat's working directory, its branch, and the picker's write — all
-    // self-hosted only; saturn.ts owns that gate and the path rules
-    saturn_cwd: async (u, a) => saturnCwd(u, str(a, "sessionId")),
-    saturn_branch: async (u, a) => saturnBranch(u, str(a, "sessionId")),
-    saturn_set_cwd: async (u, a) => setSessionCwd(u, str(a, "sessionId"), str(a, "cwd")),
 
     // --- secrets ---
 
@@ -363,6 +356,15 @@ export const commands: Record<string, (userId: string, args: Args) => Promise<un
         subscriptionsChanged();
     },
 
+    /** The Anthropic API key — the same write-only shape as the OpenRouter
+     *  one. Not validated upstream on write: a bad key surfaces on first use. */
+    has_anthropic_key: async (u) => has(u, Secret.AnthropicKey),
+
+    set_anthropic_key: async (u, a) => {
+        const value = trimmedSecret(optStr(a, "value"), "Key too long");
+        await set(u, Secret.AnthropicKey, value, bool(a, "clear"));
+    },
+
     // --- models ---
 
     /**
@@ -372,38 +374,23 @@ export const commands: Record<string, (userId: string, args: Args) => Promise<un
      * "don't render a section you can't use" rule, so no caller branches on
      * credentials. An empty list means nothing is connected at all (the toolbox
      * hints at settings); an entry whose `models` is empty means connected but
-     * the fetch failed, which falls back to the blank model chip. Claude Code is
-     * only ever present self-hosted (`probeClaudeCode` is null otherwise).
+     * the fetch failed, which falls back to the blank model chip.
      */
-    list_models: async (u) => {
-        const hasKey = await has(u, Secret.OpenRouterKey);
-        const [remote, local] = await Promise.all([
-            // a failed fetch is [], not an error: connected-but-empty is a
-            // distinct UI state
-            hasKey ? listModels().catch(() => []) : [],
-            probeClaudeCode(false),
-        ]);
-        const out: ProviderModels[] = [];
-        if (hasKey) out.push({ provider: OPENROUTER.id, label: OPENROUTER.name, models: remote });
-        if (local) out.push({ provider: CLAUDE_CODE.id, label: CLAUDE_CODE.name, models: local });
-        return out;
+    list_models: async (u): Promise<ProviderModels[]> => {
+        const keys = await Promise.all(PROVIDERS.map((p) => get(u, providerSecret(p))));
+        // concurrently, in PROVIDERS order; a failed fetch is [], not an error:
+        // connected-but-empty is a distinct UI state
+        const groups = PROVIDERS.flatMap((p, i) => {
+            const key = keys[i];
+            return key === null ? [] : [{ p, models: providerModels(p, key).catch((): Model[] => []) }];
+        });
+        return Promise.all(groups.map(async ({ p, models }) => ({ provider: p.id, label: p.name, models: await models })));
     },
 
-    /** Shares `list_models`' probe cache, so opening Settings costs one round
-     *  trip. `refresh` bypasses that cache — the modal's re-check button must not
-     *  be answered from it. OpenRouter first: the frontend renders in order. The
-     *  Claude Code tile exists only self-hosted: a hosted server neither lists
-     *  nor probes a local provider (contract §5). */
-    provider_status: async (u, a) => {
-        const refresh = bool(a, "refresh");
-        const out: ProviderStatus[] = [
-            { id: OPENROUTER.id, name: OPENROUTER.name, enabled: await has(u, Secret.OpenRouterKey) },
-        ];
-        if (env.selfHosted) {
-            out.push({ id: CLAUDE_CODE.id, name: CLAUDE_CODE.name, enabled: (await probeClaudeCode(refresh)) !== null });
-        }
-        return out;
-    },
+    /** The Settings provider grid: one tile per provider, in PROVIDERS order,
+     *  connected when a key is stored. Never fetches a catalogue. */
+    provider_status: async (u): Promise<ProviderStatus[]> =>
+        Promise.all(PROVIDERS.map(async (p) => ({ id: p.id, name: p.name, enabled: await has(u, providerSecret(p)) }))),
 
     // --- registry ---
 

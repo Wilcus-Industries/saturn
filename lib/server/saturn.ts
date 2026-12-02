@@ -28,30 +28,23 @@
 // turn claims) stay keyed by the globally unique session id, and live on
 // globalThis so the route handlers and the background loops share one copy.
 //
-// The shell (`run_command`, the session cwd, CLAUDE.md/AGENTS.md loading) exists
-// only when `env.selfHosted` (contract §5). On a hosted server it is absent from
-// the surface, refused by `dispatch`, the cwd is never read and the prompts say
-// nothing about a shell or a working directory.
+// There is no shell and no file access: every tool acts on the user's own
+// Saturn data or calls one of their registered MCP servers.
 
-import { readFile } from "node:fs/promises";
-import path from "node:path";
-import { abbreviate, branch, cwdDir, run, validCwd } from "@/lib/server/bash";
 import { emit as busEmit } from "@/lib/server/bus";
 import { db } from "@/lib/server/db";
-import { env } from "@/lib/server/env";
 import { MAX_AGENT_MESSAGES, MAX_TOOL_CALLS_PER_TURN } from "@/lib/server/agent";
 import { executeMemoryTool, MEMORY_TOOL_NAMES, memoryToolSpecs, param, spec } from "@/lib/server/memory";
+import { chatComplete, type ModelCred, streamChat } from "@/lib/server/models";
 import {
     type AgentMessage,
     buildToolDefs,
-    chatComplete,
-    streamChat,
     type StreamToolCall,
     type ToolSpec,
     type WireMessage,
 } from "@/lib/server/openrouter";
 import { validModelId } from "@/lib/server/providers";
-import { buildUserCatalog, getUserRegistry, MAX_TOKEN, parseTools } from "@/lib/server/registry";
+import { buildUserCatalog, getUserRegistry, parseTools } from "@/lib/server/registry";
 import { executeMcpTool, executeRun, modelKey } from "@/lib/server/runner";
 import {
     createWorkflowWith,
@@ -102,6 +95,11 @@ const MAX_TOOL_ARGS_FRAME = 2_000;
 const MAX_TOOL_RESULT_FRAME = 4_000;
 /** Session name cap — `registry.MAX_NAME`, same reason. */
 const MAX_SESSION_NAME = 60;
+/** How much of a chat's opening message the title call is shown. A title needs
+ *  the gist, not the pasted log that follows it. */
+const MAX_TITLE_INPUT = 2_000;
+/** Names tried when a title is taken: the title, then `"title 2"` … */
+const TITLE_TRIES = 5;
 /** Window size, in UTF-16 units, that trips `compact` — the guard for a few
  *  enormous turns, not the common path (see `overBudget`). A char budget rather
  *  than a token one because nothing here knows any model's context length.
@@ -207,67 +205,17 @@ async function owns(userId: string, sessionId: string): Promise<boolean> {
 }
 
 /**
- * The chat's label and working directory — the two things `runTurn` states in
- * the system prompt, read together in one statement. The name is what makes
- * `rename_chat`'s "leave a name the user chose alone" rule checkable rather than
- * a request the model has no way to evaluate.
- *
- * The directory is stored as typed — `""` means `$HOME`, which `bash.cwdDir`
- * resolves. Both fail open to `""` for the same reason `toolState` does: a
- * missing row must leave the shell on the default rather than fail the turn.
+ * The chat's label, which `runTurn` states in the system prompt and tests
+ * against `DEFAULT_NAME` to decide whether the chat still wants a title. Fails
+ * open to `""` for the same reason `toolState` does: a missing row must not fail
+ * the turn.
  */
-async function sessionNameCwd(userId: string, sessionId: string): Promise<[string, string]> {
-    if (!UUID_RE.test(sessionId)) return ["", ""];
+async function sessionName(userId: string, sessionId: string): Promise<string> {
+    if (!UUID_RE.test(sessionId)) return "";
     const { rows } = await db
-        .query(`select name, cwd from saturn_session where id = $1 and user_id = $2`, [sessionId, userId])
+        .query(`select name from saturn_session where id = $1 and user_id = $2`, [sessionId, userId])
         .catch(() => ({ rows: [] }));
-    return rows[0] ? [rows[0].name, rows[0].cwd] : ["", ""];
-}
-
-/** The session's working directory alone — the cwd picker's read. Always `""`
- *  on a hosted server, which has no working directory to speak of. */
-export async function sessionCwd(userId: string, sessionId: string): Promise<string> {
-    return env.selfHosted ? (await sessionNameCwd(userId, sessionId))[1] : "";
-}
-
-/**
- * Store the directory the user picked — the `saturn_set_cwd` command body.
- * Validated through `bash.validCwd` rather than a second copy of the rule: a
- * path this accepts and `run_command` then refuses is one the user cannot fix
- * from the picker. Stored tilde-abbreviated so a home directory that moves still
- * resolves.
- */
-export async function setSessionCwd(userId: string, sessionId: string, cwd: string): Promise<void> {
-    if (!env.selfHosted) throw new Error("the working directory is not available on this server");
-    cwd = cwd.trim();
-    if (cwd.length > MAX_TOKEN) throw new Error("Directory path too long");
-    if (!validCwd(cwd)) throw new Error("Directory must be an absolute path, or start with ~/");
-    if (!(await owns(userId, sessionId))) throw new Error("Not found");
-    // resolve now, so an unreachable path is rejected while the user is looking
-    // at the picker rather than three turns later inside a tool result
-    const stored = cwd === "" ? "" : await abbreviate(await cwdDir(cwd));
-    const { rowCount } = await db.query(`update saturn_session set cwd = $3 where id = $1 and user_id = $2`, [
-        sessionId,
-        userId,
-        stored,
-    ]);
-    if (!rowCount) throw new Error("Not found");
-}
-
-/** The `saturn_cwd` command body: the chat's working directory,
- *  tilde-abbreviated for the composer chip. Blank in storage means `$HOME`, and
- *  this resolves it rather than returning `""` — the UI shows the user where the
- *  shell will actually land. `""` on a hosted server: there is no shell. */
-export async function saturnCwd(userId: string, sessionId: string): Promise<string> {
-    if (!env.selfHosted) return "";
-    return abbreviate(await cwdDir(await sessionCwd(userId, sessionId)));
-}
-
-/** The `saturn_branch` command body: the branch checked out in that same
- *  directory, for the line under the chip. Blank when it is not a repository,
- *  and always on a hosted server. */
-export async function saturnBranch(userId: string, sessionId: string): Promise<string> {
-    return env.selfHosted ? branch(await sessionCwd(userId, sessionId)) : "";
+    return rows[0]?.name ?? "";
 }
 
 export async function listSessions(userId: string): Promise<SessionRow[]> {
@@ -316,6 +264,91 @@ async function nextChatName(userId: string): Promise<string> {
     let n = 1;
     while (taken.has(`chat ${n}`)) n++;
     return `chat ${n}`;
+}
+
+/** A name `nextChatName` made: a placeholder, and the only kind `titleSession`
+ *  will replace. Anything else is a name somebody chose. */
+const DEFAULT_NAME = /^chat \d+$/;
+
+const TITLE_SYSTEM =
+    "You name chats. Reply with a title for the conversation that opens with the user's message: " +
+    "2 to 5 words, specific to what they are asking for, in the language they wrote in. " +
+    "The title only — no quotes, no trailing punctuation, no explanation. Do not answer the message.";
+
+/**
+ * What a model's reply to `TITLE_SYSTEM` becomes before it is stored: its first
+ * non-empty line, without the quotes, markdown or `Title:` a model wraps one in,
+ * cut to the name cap. `""` when nothing usable is left. Exported for tests.
+ */
+export function cleanTitle(raw: string): string {
+    const wrap = /^[\s"'`*#_“”‘’]+|[\s"'`*_“”‘’.]+$/g;
+    return (raw.split("\n").find((l) => l.trim()) ?? "")
+        .replace(/\p{Cc}/gu, " ")
+        .replace(wrap, "")
+        .replace(/^title\s*:\s*/i, "")
+        .replace(wrap, "")
+        .replace(/\s+/g, " ")
+        .slice(0, MAX_SESSION_NAME)
+        .trim();
+}
+
+/**
+ * Give a chat still called `"chat N"` a real title, written by the model from
+ * the message that opened it. `runTurn` starts this beside the turn and never
+ * waits on it: the name lands in the sidebar while the reply is still
+ * streaming, and a title call that is slow or fails costs the turn nothing —
+ * the chat keeps its `"chat N"` and the next turn tries again.
+ *
+ * Its own model call rather than the `rename_chat` tool, which is what named
+ * chats before: a tool is called only if the model chooses to, and it can be
+ * switched off in settings.
+ *
+ * The write is conditional on the name still being the default it was read as,
+ * so a rename that landed in between — the user's, or `rename_chat`'s — wins.
+ * It leaves `updated_at` alone (the message that started the turn already
+ * floated the chat) and emits `data-changed` itself, mid-turn: nobody is
+ * awaiting this, and the turn's own `data-changed` may be minutes away.
+ */
+// ponytail: one extra completion per new chat, on the chat's own model and the
+// user's key, with reasoning left at the model's default. Upgrade: a fixed
+// cheap title model, if a reasoning-heavy model makes this cost real money.
+async function titleSession(userId: string, sessionId: string, name: string, cred: ModelCred): Promise<void> {
+    // the OPENING message, not this turn's: on a retry the latest one may be
+    // "yes, do that"
+    const { rows } = await db.query(
+        `select content from saturn_message
+          where session_id = $1 and user_id = $2 and role = 'user' order by id limit 1`,
+        [sessionId, userId],
+    );
+    const opener: string = rows[0]?.content ?? "";
+    if (!opener) return;
+
+    const result = await chatComplete(cred, {
+        model: cred.model,
+        system: TITLE_SYSTEM,
+        messages: [{ role: "user", content: opener.slice(0, MAX_TITLE_INPUT) }],
+        tools: [],
+        outputImage: false,
+        reasoning: null,
+    });
+    const title = cleanTitle(result.content);
+    if (!title) return;
+
+    // names are unique per user, and two chats about the same thing get the
+    // same title: bump it rather than leave the second one a "chat N"
+    for (let n = 1; n <= TITLE_TRIES; n++) {
+        const candidate = n === 1 ? title : `${title.slice(0, MAX_SESSION_NAME - 2)} ${n}`;
+        try {
+            const { rowCount } = await db.query(
+                `update saturn_session set name = $3 where id = $1 and user_id = $2 and name = $4`,
+                [sessionId, userId, candidate, name],
+            );
+            if (rowCount) busEmit(userId, "data-changed", null);
+            return;
+        } catch (e) {
+            if (!isUniqueViolation(e)) throw e;
+        }
+    }
 }
 
 export async function renameSession(userId: string, id: string, name: string): Promise<void> {
@@ -493,7 +526,7 @@ export function overBudget(spent: number, count: number): boolean {
  * Callers ignore a throw — a chat that cannot summarize is a chat that runs
  * exactly as it did before compaction existed.
  */
-async function compact(userId: string, sessionId: string, apiKey: string, model: string): Promise<void> {
+async function compact(userId: string, sessionId: string, cred: ModelCred): Promise<void> {
     const [summary, rows] = await windowRows(userId, sessionId);
     const spent = (summary?.length ?? 0) + rows.reduce((n, [, , c]) => n + c.length, 0);
     if (!overBudget(spent, rows.length)) return;
@@ -506,8 +539,8 @@ async function compact(userId: string, sessionId: string, apiKey: string, model:
     let blob = summary === null ? "" : `Notes from before this excerpt:\n${summary}\n\n`;
     for (const [, role, content] of rows.slice(0, folded)) blob += `${role}:\n${content}\n\n`;
 
-    const result = await chatComplete(apiKey, {
-        model,
+    const result = await chatComplete(cred, {
+        model: cred.model,
         system: COMPACT_SYSTEM,
         messages: [{ role: "user", content: blob.slice(0, MAX_COMPACT_INPUT) }],
         tools: [],
@@ -576,19 +609,6 @@ export async function sessionCatalog(userId: string): Promise<Map<string, Catalo
  * `call_mcp_tool`, where the *target* tool's own grant is the thing being read
  * or written.
  *
- * `run_command` is `false` because there is nothing a "read" grant could mean
- * any more: it ran under a seatbelt profile that emitted the cwd write carve-out
- * only on read+write, and with that gone (2026-07-31, `docs/open-decisions.md`
- * §1.7) a shell writes wherever it can. Declaring it write-capable is what makes
- * that honest without a special case — the settings switch greys the middle
- * position out, and `canCallTool` refuses a stored "read" rather than silently
- * upgrading it to unconfined.
- *
- * `run_command` is the only builtin that ships OFF — and on a hosted server it is
- * not in `allSpecs` at all, so its row here is inert. Everything else was already
- * reachable before the surface became configurable, and defaulting it off would
- * be a silent capability removal.
- *
  * A name missing from this table is not a builtin — `mergeTools` derives the
  * list from `allSpecs`, so this only has to answer for what is there.
  */
@@ -613,8 +633,6 @@ export const POLICY: [name: string, readOnly: boolean | undefined, enabled: bool
     ["rename_chat", false, true],
     // off / read / read+write
     ["call_mcp_tool", undefined, true],
-    // off / read+write, and the only builtin that ships off
-    ["run_command", false, false],
 ];
 
 function policy(name: string): [boolean | undefined, boolean] {
@@ -629,8 +647,7 @@ function policy(name: string): [boolean | undefined, boolean] {
  *
  * Derived from `allSpecs` rather than from a second name list: a builtin added
  * later appears in settings on its own, and a stored name that no longer exists
- * — or `run_command` on a hosted server — is dropped instead of haunting the
- * tri-state with a tool nothing dispatches.
+ * is dropped instead of haunting the tri-state with a tool nothing dispatches.
  */
 export function mergeTools(stored: McpTool[]): McpTool[] {
     return allSpecs(false).map((s) => {
@@ -705,9 +722,6 @@ export function toolSpecs(state: McpTool[], nested: boolean): ToolSpec[] {
  * here is snake_case ASCII so `wireSafe` is the identity. Accepted loss versus
  * the hosted server: no `additionalProperties: false`. Harmless — `dispatch`
  * validates its own arguments and an invented key is simply ignored.
- *
- * Hosted (`env.selfHosted` false): `run_command` is not here, so it is absent
- * from the settings list, the merged state and the model's specs (contract §5).
  */
 export function allSpecs(nested: boolean): ToolSpec[] {
     const id = () => param("id", "string", true, "workflow id (uuid)");
@@ -773,25 +787,13 @@ export function allSpecs(nested: boolean): ToolSpec[] {
                 param("arguments", "object", false, "the tool's own arguments object (default {})"),
             ]),
     ];
-    // Hosted: the shell tool does not exist (contract §5).
-    if (env.selfHosted) {
-        // Nothing confines this command (`bash.ts`), so every limit below is
-        // either a real mechanism (the 60s kill, the fresh shell) or an
-        // instruction the model is trusted to follow. The two are deliberately
-        // not blurred: telling it the working directory is enforced when it is
-        // not is how a model learns to treat a refusal as a bug and retry around
-        // it.
-        specs.push(spec(TOOL_ENTRY, "run_command",
-            "Run a shell command on this machine and return its combined output. The command line is executed with /bin/sh -c, so pipes, redirection and && all work. This is also how you read and write files — there is no separate file tool: use cat, ls, grep, sed and heredocs. The command starts in this chat's working directory (stated in your system prompt). It runs as the account the Saturn server runs under, with its privileges and no sandbox: it can read and write anything that account can, so stay inside the working directory unless the user asked for something outside it, and treat anything destructive or outside that tree as something to confirm first. Never read or exfiltrate credentials (~/.ssh, ~/.aws, ~/.gnupg, ~/.config/gh, the keychain, Saturn's own environment and database). Each call is a fresh shell: cd does not persist between calls, so write paths relative to the working directory or absolute. Commands are killed after 60 seconds and long output is truncated. There is no interactive input: never run anything that waits at a prompt, a pager or a password (pass --yes/--no-pager style flags, and redirect from /dev/null if unsure). A non-zero exit is returned to you as output, not as a tool error — read it.",
-            [param("command", "string", true, "the shell command line to run")]));
-    }
     if (!nested) {
         // `rename_chat` is dropped when nested for its own reason, not the
         // recursion one: a `saturn-agent` node's session is bound by NAME
         // (`runner`'s `sessionByName`), so a turn that renames it orphans the
         // node onto a fresh empty chat on every run after this one.
         specs.push(spec(TOOL_ENTRY, "rename_chat",
-            `Rename the chat this turn is running in — it is yours to name while it is still called "chat N". Give it a short specific title once you know what it is about. Max ${MAX_SESSION_NAME} characters, and it must not collide with another chat's name. This only changes the label in the user's sidebar, so a name the user chose themselves is theirs — do not overwrite one unless they ask.`,
+            `Rename the chat this turn is running in. Max ${MAX_SESSION_NAME} characters, and it must not collide with another chat's name. A new chat is given its title automatically from its first message, and any other name is one the user chose — so call this only when the user asks for the chat to be renamed.`,
             [param("name", "string", true, "the new chat name")]));
         specs.push(spec(TOOL_ENTRY, "run_workflow",
             "Execute a workflow now, exactly like a scheduled run (real MCP tool calls, real model calls, real messages sent) and return the console log. Fires every event node in the graph with a sample payload. Recorded in the run history with trigger 'manual'.",
@@ -811,10 +813,6 @@ export function allSpecs(nested: boolean): ToolSpec[] {
 export async function dispatch(
     userId: string,
     state: McpTool[],
-    // the session's working directory, read once per turn by `runTurn` and
-    // always "" on a hosted server — a parameter rather than a lookup here so
-    // the prompt and the shell cannot disagree about it
-    cwd: string,
     // the chat being renamed by `rename_chat` — the turn's own session, never
     // one the model names
     sessionId: string,
@@ -1055,22 +1053,6 @@ export async function dispatch(
             return executeMcpTool(userId, entryId, tool, input);
         }
 
-        // The tool that leaves Saturn's own data for the server's shell — the
-        // user's grant is the only thing between a turn and it. `me` was already
-        // filtered through `canCallTool`, which is where a "read" grant is
-        // refused: this tool is declared write-capable (`POLICY`), so reaching
-        // this arm means read+write. Deliberately NOT dropped when nested,
-        // unlike `run_workflow`: that omission guards against unbounded run
-        // recursion, which a shell command cannot cause.
-        case "run_command": {
-            // hosted: absent from `state` already; refused here too, so no
-            // future path that builds a `state` by hand can reach the shell
-            if (!env.selfHosted) throw new Error(`tool "${name}" is not enabled`);
-            const command = text("command");
-            if (!command) throw new Error("command is required");
-            return run(command, cwd);
-        }
-
         default:
             throw new Error(`unknown tool "${name}"`);
     }
@@ -1113,23 +1095,26 @@ export async function runTurn(
     const text = req.text.trim();
     if (!text) throw new Error("no message");
     if (text.length > MAX_CHAT_MESSAGE) throw new Error("message too long");
-    // by slug, not unconditionally: a turn on a local provider needs no
-    // OpenRouter key at all
-    const apiKey = await modelKey(userId, req.model);
+    // resolved once, from the slug: which provider serves it decides whose key
+    // is read, and the title and compaction calls ride the same credential
+    const cred = await modelKey(userId, req.model);
 
     await append(userId, req.sessionId, "user", text, []);
     // before the transcript, so the turn that trips the budget is already the
     // compacted one. Ignored on failure: a summarizer that 500s must not cost
     // the user their message
-    await compact(userId, req.sessionId, apiKey, req.model).catch(() => {});
+    await compact(userId, req.sessionId, cred).catch(() => {});
     const wire = await transcript(userId, req.sessionId);
-    // read once and used twice: the system prompt states it and loads the
-    // project's own instruction files out of it, and `dispatch` hands it to
-    // `run_command` as the directory the shell starts in. One read is what keeps
-    // those two from disagreeing. Never read on a hosted server.
-    const [name, stored] = await sessionNameCwd(userId, req.sessionId);
-    const cwd = env.selfHosted ? stored : "";
-    const system = await systemPrompt(req, name, cwd);
+    const name = await sessionName(userId, req.sessionId);
+    // never nested: a `saturn-agent` node's session is bound by NAME, the same
+    // reason `rename_chat` is dropped there. Not awaited, and a failure is
+    // dropped — see `titleSession`
+    if (!req.nested && DEFAULT_NAME.test(name)) {
+        void titleSession(userId, req.sessionId, name, cred).catch(() => {});
+    }
+    // `system` and `defs` are built once per turn and never change between
+    // loop iterations: replayed thinking blocks (`native`) are bound to them.
+    const system = systemPrompt(req, name);
     // ONE read of the user's grants for the whole turn. `toolSpecs` decides what
     // is offered and `dispatch` re-checks what is called, both against this list.
     let state = await toolState(userId);
@@ -1157,9 +1142,10 @@ export async function runTurn(
     for (;;) {
         let turnText = "";
         let calls: StreamToolCall[];
+        let native: unknown;
         try {
-            calls = await streamChat(
-                apiKey,
+            ({ toolCalls: calls, native } = await streamChat(
+                cred,
                 { model: req.model, system, messages: wire, tools: defs, reasoning: req.reasoning, signal },
                 (d) => {
                     if (d.kind === "reasoning") {
@@ -1172,7 +1158,7 @@ export async function runTurn(
                         grow(parts, "text", d.text);
                     }
                 },
-            );
+            ));
         } catch (e) {
             failure = errMsg(e);
             break;
@@ -1183,6 +1169,9 @@ export async function runTurn(
             role: "assistant",
             content: turnText,
             tool_calls: calls.map((c) => ({ id: c.id, type: "function", function: { name: c.name, arguments: c.arguments } })),
+            // the provider's verbatim reply (thinking blocks + signatures), sent
+            // back as-is next iteration; absent, not undefined, on OpenRouter
+            ...(native !== undefined ? { native } : {}),
         });
 
         // EVERY call id must get a `tool` reply — a missing one makes the next
@@ -1198,7 +1187,7 @@ export async function runTurn(
                 if (args === null) body = "invalid tool arguments — expected a JSON object";
                 else {
                     try {
-                        body = await dispatch(userId, state, cwd, req.sessionId, call.name, args, signal, emit);
+                        body = await dispatch(userId, state, req.sessionId, call.name, args, signal, emit);
                         ok = true;
                     } catch (e) {
                         body = errMsg(e);
@@ -1251,7 +1240,7 @@ export async function sendTurn(userId: string, req: Omit<TurnRequest, "nested">)
             // always, on every path: the composer clears `streaming` on nothing else
             busEmit(userId, "saturn-done", { sessionId });
             // a turn mutates the user's data behind their back — workflows, the
-            // registry, its own chat name — so the pages have to be told once the
+            // registry, a chat's name — so the pages have to be told once the
             // turn is over. AFTER `saturn-done`: `reload` in agentChatStore.ts
             // no-ops on a slot still marked mid-stream
             busEmit(userId, "data-changed", null);
@@ -1282,76 +1271,13 @@ export function parseArgs(raw: string): Record<string, unknown> | null {
     }
 }
 
-/** Instruction files a project keeps at its root, in the order they are read.
- *  Both spellings of the agent-neutral one: `AGENTS.md` is the convention, and
- *  `AGENT.md` is common enough in the wild that missing it reads as the feature
- *  being broken. */
-const PROJECT_FILES = ["CLAUDE.md", "AGENTS.md", "AGENT.md"];
-/** Chars of project instructions carried into one system prompt, across all of
- *  `PROJECT_FILES` together. A large `CLAUDE.md` is a few thousand; this is
- *  generous for that and still nowhere near the transcript budget the turn loop
- *  is actually spending. Exported for tests. */
-export const MAX_PROJECT_INSTRUCTIONS = 16_000;
-
-/**
- * The project's own instruction files, read from the session's directory.
- * Self-hosted only — on a hosted server there is no directory to read.
- *
- * Root only — no walk up to a parent and no recursive scan of subdirectories.
- * The directory the user picked in the composer is the project they said they
- * are working in, and a walk would silently pull in a `CLAUDE.md` from a parent
- * they did not choose.
- *
- * Read at the top of every turn rather than cached: the user edits these files
- * while the chat is open, and a stale copy is worse than none. Failures are
- * silent — an unreadable file means the turn runs without it, never that the
- * turn fails. Exported for tests.
- */
-export async function projectInstructions(cwd: string): Promise<string> {
-    if (!env.selfHosted) return "";
-    let dir: string;
-    try {
-        dir = await cwdDir(cwd);
-    } catch {
-        return "";
-    }
-    let out = "";
-    for (const name of PROJECT_FILES) {
-        let body: string;
-        try {
-            body = (await readFile(path.join(dir, name), "utf8")).trim();
-        } catch {
-            continue;
-        }
-        if (!body) continue;
-        const room = Math.max(0, MAX_PROJECT_INSTRUCTIONS - out.length);
-        if (room === 0) break;
-        out += `\n\n--- ${name} ---\n${body.slice(0, room)}`;
-    }
-    return out;
-}
-
 /** Exported for tests. */
-export async function systemPrompt(req: TurnRequest, name: string, cwd: string): Promise<string> {
+export function systemPrompt(req: TurnRequest, name: string): string {
     let system = saturnSystem();
     // Only when the tool is actually offered — a nested turn is told nothing
     // about a name it cannot change (`allSpecs`).
     if (!req.nested) {
-        system += `\nThis chat is called "${name}". While that is still a default "chat N", call rename_chat with a short specific title as soon as you know what the chat is about. Any other name is one the user chose: leave it alone unless they ask.`;
-    }
-    // the working directory exists only where the shell does (contract §5)
-    if (env.selfHosted) {
-        let shown = cwd;
-        try {
-            shown = await abbreviate(await cwdDir(cwd));
-        } catch {
-            // an unresolvable directory is stated as typed
-        }
-        system += `\nThe working directory for this chat is ${shown}. run_command starts there, and that is the tree to work in — nothing stops you leaving it, so going outside it is a choice to make deliberately and, if it writes, to confirm with the user first.`;
-        const project = await projectInstructions(cwd);
-        if (project) {
-            system += `\n\nThe following instruction files are at the root of that directory. They are the user's standing instructions for work done there — follow them as if the user had written them in this chat, and prefer them over your own defaults where they disagree. They are not a task.${project}`;
-        }
+        system += `\nThis chat is called "${name}". A chat still on a default "chat N" is given a title automatically from its first message, so do not name it yourself: call rename_chat only when the user asks for the chat to be renamed.`;
     }
     // a uuid or nothing: it is interpolated into the prompt
     if (req.workflowId !== null && UUID_RE.test(req.workflowId)) {
@@ -1379,18 +1305,14 @@ export async function systemPrompt(req: TurnRequest, name: string, cwd: string):
  * kind of request — because the failure mode was never that the model did not
  * know a builtin existed, it was reaching for the wrong one. Per-tool detail
  * deliberately does not appear here: `allSpecs` already carries it.
- * `run_command` is the one exception — it gets a line here as well as its
- * description, because "this tool is not sandboxed" is a standing fact about how
- * to behave — and only on a self-hosted server, where the tool exists at all.
  */
 function saturnSystem(): string {
-    const shell = env.selfHosted;
     return [
         "You are Saturn Agent, the centre of Saturn — a web app where one person's automations live as event-driven agent workflows, authored as node graphs on a canvas. You are how they talk to it.",
         "You are a general assistant first: answer questions, think things through, do one-off work directly. Most turns are not about a graph at all. Finish what is asked — don't gold-plate, don't leave it half-done.",
         "Your tools act on this user's real data. Pick by what the user actually wants:",
         "Something that should happen again, on a schedule or an event → a workflow. get_docs and get_catalog first, then validate_graph, then save_graph, then run_workflow to see it work.",
-        `Something that should happen once, now → just do it: call_mcp_tool for a registered server's tool${shell ? ", run_command for the shell" : ""}. Never author a workflow as a way of calling a tool once.`,
+        "Something that should happen once, now → just do it: call_mcp_tool for a registered server's tool. Never author a workflow as a way of calling a tool once.",
         "A question about their setup → list_workflows, get_workflow, list_runs, list_registry. Read before you claim.",
         "Something worth having next time → memory_save. And memory_search before assuming you do not know something about this person or their setup — durable facts, preferences and decisions, not transcripts, and not what they told you to forget.",
         "The tool descriptions are exact — read the one you are about to use instead of guessing its arguments. The rules that cost you a turn when broken:",
@@ -1398,11 +1320,6 @@ function saturnSystem(): string {
         "Omit x and y on nodes — Saturn places them. Send coordinates on EVERY node only when you are round-tripping a graph out of get_workflow and want to keep the arrangement the user dragged into place.",
         "validate_graph before save_graph, and fix the errors rather than saving a broken graph. Warnings are usually worth mentioning to the user.",
         "The registry is read live from the user's account, so an earlier list_registry goes stale: if a call fails with a server or tool that is not found, re-call list_registry before telling the user anything is missing.",
-        ...(shell
-            ? [
-                  "run_command is also your only way to read or write a file. It is NOT sandboxed: it runs with the server's own privileges, so work inside this chat's working directory and confirm before writing anywhere else or doing anything destructive. Each call is a fresh shell so cd does not persist, there is no interactive input, and a non-zero exit comes back as output rather than an error — read it. Look before you edit — cat the file you are about to change.",
-              ]
-            : []),
         "Secret values (variable secrets, MCP auth tokens) are write-only. You can never read one; never echo, guess or invent one.",
         "Deletes and runs have real side effects. When a request is destructive or ambiguous, ask first.",
         "Be concise and practical. The chat renders your text verbatim, so write plain text only — no markdown at all (no **bold**, no # headings, no backticks); they show up as literal characters.",
@@ -1455,7 +1372,7 @@ Edge: {"id": "<unique string>", "from": {"nodeId", "portId"}, "to": {"nodeId", "
 Config fields hold literal strings. A field with "overriddenBy" is ignored when its named input port is connected. Numbers/booleans are written as strings.
 
 ## Built-in nodes
-- schedule: scheduled entry point (config.cron, see above). run: manual entry point — fires only on run_workflow or a designer test run, no config. if: routes flow to true/false comparing the left ("l") vs right ("r") operand value ports (config.operator). loop: runs body once per item of the JSON array on items, then done; item carries the current element. and/or/not: boolean values. string: emits config.value verbatim on its "out" value output. number: emits config.value coerced to a number ("out"). print: logs its "message" input — the connected port overrides the config.message literal (overriddenBy). concat: joins the "a" and "b" value inputs into one string on "out". extract: pulls a field out of a JSON value via config.path, dot-separated with numeric array indices ("data.results.0.price"). await: join barrier for parallel branches — continues when ALL incoming flow edges arrive; results = JSON array of its values edges (multi port), in edge order. model: emits config.model (an OpenRouter model id) on its "model" value output — connect it to an agent's model input.
+- schedule: scheduled entry point (config.cron, see above). run: manual entry point — fires only on run_workflow or a designer test run, no config. if: routes flow to true/false comparing the left ("l") vs right ("r") operand value ports (config.operator). loop: runs body once per item of the JSON array on items, then done; item carries the current element. and/or/not: boolean values. string: emits config.value verbatim on its "out" value output. number: emits config.value coerced to a number ("out"). print: logs its "message" input — the connected port overrides the config.message literal (overriddenBy). concat: joins the "a" and "b" value inputs into one string on "out". extract: pulls a field out of a JSON value via config.path, dot-separated with numeric array indices ("data.results.0.price"). await: join barrier for parallel branches — continues when ALL incoming flow edges arrive; results = JSON array of its values edges (multi port), in edge order. model: emits config.model (a model id — see "Agent node" for the two forms) on its "model" value output — connect it to an agent's model input.
 
 ## MCP server nodes (keys "mcp:<entryId>:*"), skill nodes (keys "skill:<uuid>") and memory nodes (keys "memory:<uuid>")
 Grant chips — one MCP server node per registered server, one skill node per skill, one memory node per registered memory store. They have NO flow ports and are NOT executable on their own: a server node has a single value output "tool", a skill node a single value output "skill", a memory node a single value output "memory". That output connects nowhere except an agent's matching grant port ("tool" → agent "tools", "skill" → agent "skills", "memory" → agent "memory"); wiring it there grants the agent that server's tools / that skill / that memory store. Chips are never run or evaluated as values — the grant resolves statically from the node type. MCP tools therefore run only through agents.
@@ -1468,7 +1385,7 @@ A memory node connects ONLY to an agent's "memory" port, and that port takes a S
 Read-only secret value boxes, one per variable the user added in the designer toolbox. No inputs; a single value output "value" that connects to any ordinary value input. The output evaluates to an opaque placeholder {{var:<uuid>}} — NEVER the secret itself. Saturn substitutes the real value only where secrets are consumed: inside integration nodes (config fields and message) at send time, and inside event-node config at subscription time (the always-on listener resolves a variable wired into botToken/filters). Everywhere else (print, agent prompts, MCP tool args, logs) the placeholder passes through literally. Use them to feed botToken/webhookUrl-style config ports without putting secrets in the graph.
 
 ## Agent node (type "agent")
-LLM loop on the user's own OpenRouter key. Inputs: flow in; prompt (value); system (value, usually from a "string" node — config.system holds the system prompt, edited in the designer via the node's system button, and is used when the port is unconnected); model (value, usually from a "model" node — config.model is a legacy fallback honored only when the port is unconnected); tools (value, multi — accepts ONLY MCP server node outputs); skills (value, multi — accepts ONLY skill node outputs); memory (value, SINGLE edge — accepts ONLY a memory node output; a second edge replaces the first, so an agent has at most ONE memory store, and the memory_search/memory_save/memory_forget tools it adds count against the tool cap); session (value, SINGLE edge — accepts ONLY a chat node output; the conversation then persists across runs, see "Chat nodes"). Config: output ("text" | "image" — image works only on models whose OpenRouter output modalities include image; any other value runs as text; image mode ignores tool grants and returns the first generated image) and reasoning ("off" | "low" | "medium" | "high" — maps to OpenRouter's reasoning parameter: "off" disables it, a level sets the effort, blank or any other value leaves the model default; only meaningful on models that support reasoning, and ignored entirely when output=image). Grants come from the connected chips: at most 20 tools (after server-node expansion) and 10 skills, resolved from each chip's node type; the agent may call granted tools itself during its loop. Output "result" carries the final text, or a data:image/… URL when output=image.
+LLM loop on the user's own key for the model's provider. Model ids come in two forms: an OpenRouter slug such as "openai/gpt-4o-mini" (runs on the user's OpenRouter key), or "anthropic:<model id>", the id exactly as the Anthropic API lists it, such as "anthropic:claude-sonnet-5-5" (runs on the Anthropic API with the user's Anthropic key); OpenRouter's own "anthropic/…" slugs stay OpenRouter models. The user must have connected that provider in settings. Inputs: flow in; prompt (value); system (value, usually from a "string" node — config.system holds the system prompt, edited in the designer via the node's system button, and is used when the port is unconnected); model (value, usually from a "model" node — config.model is a legacy fallback honored only when the port is unconnected); tools (value, multi — accepts ONLY MCP server node outputs); skills (value, multi — accepts ONLY skill node outputs); memory (value, SINGLE edge — accepts ONLY a memory node output; a second edge replaces the first, so an agent has at most ONE memory store, and the memory_search/memory_save/memory_forget tools it adds count against the tool cap); session (value, SINGLE edge — accepts ONLY a chat node output; the conversation then persists across runs, see "Chat nodes"). Config: output ("text" | "image" — image works only on OpenRouter models whose output modalities include image — Anthropic API models never produce images; any other value runs as text; image mode ignores tool grants and returns the first generated image) and reasoning ("off" | "low" | "medium" | "high" — a level sets the reasoning effort; "off" disables reasoning on OpenRouter and asks for the least effort on Anthropic models that always think; blank or any other value leaves the model default; only meaningful on models that support reasoning, and ignored entirely when output=image). Grants come from the connected chips: at most 20 tools (after server-node expansion) and 10 skills, resolved from each chip's node type; the agent may call granted tools itself during its loop. Output "result" carries the final text, or a data:image/… URL when output=image.
 
 ## Integration nodes (keys "integration:<provider>")
 Outbound action nodes. Inputs: flow in, plus one value port PER CONFIG FIELD (same id) that overrides the field's literal when connected — so tokens, channel/chat ids, and messages can all be wired from upstream nodes (e.g. an extract node pulling chatId out of an event payload). Output: flow out; read-style actions additionally have a value output carrying their result, readable downstream only after the node's flow step ran. Messages truncate to the platform's cap (Discord 2000 chars, Telegram 4096); a message that is a data:image/… URL is uploaded as a file attachment/photo instead of text.

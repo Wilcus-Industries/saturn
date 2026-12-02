@@ -123,13 +123,14 @@ create table if not exists saturn_session (
     id         uuid primary key,
     user_id    text not null references "user"(id) on delete cascade,
     name       text not null,
-    -- where run_command starts; blank means $HOME. Only meaningful self-hosted.
-    cwd        text not null default '',
     created_at bigint not null,
     updated_at bigint not null,
     -- a saturn-agent node binds to its chat by name, so names are unique per user
     unique (user_id, name)
 );
+-- the per-chat working directory went with the shell tool; a database created
+-- before that still carries the column
+alter table saturn_session drop column if exists cwd;
 
 -- One row per message, not a blob per session: the chat and a saturn-agent node
 -- run both append. `id` stays an increasing integer, not a uuid: messages are

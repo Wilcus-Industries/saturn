@@ -95,13 +95,14 @@ The http-request node (`http.send`) and the MCP client share one policy, in two
 layers:
 
 - **`parseRequestUrl`** — scheme only: `http` or `https`, any host.
-- **`assertPublicUrl`** — the hosted egress guard. It resolves the host and
+- **`assertPublicUrl`** — the egress guard, always on. It resolves the host and
   refuses the request if *any* address is loopback, private (RFC 1918),
   link-local (incl. `169.254.169.254`), CGNAT, unique-local, multicast,
   documentation, NAT64 or otherwise special-use; an IP literal is checked
-  directly. **A no-op when `SATURN_SELF_HOSTED=1`**: that operator trusts every
-  account, and reaching Ollama on 11434, a NAS or Home Assistant is the node's
-  whole point, as it was on the desktop (`docs/open-decisions.md` §1.3, §4.7).
+  directly. There is no mode that turns it off (`docs/open-decisions.md` §4.7,
+  §4.12): Ollama on 11434, a NAS or Home Assistant are out of reach by design.
+  The only switch is `http.egress.allowPrivateForTests`, a seam the test suites
+  flip to reach their loopback peers.
 
 Both run on the first hop **and on every redirect**, through a manual loop
 (`redirect: "manual"`, max 5; 301/302/303 downgrade to GET and drop the body).
@@ -308,7 +309,7 @@ not fire on restart. The cursor still advances on a skip — skipping means
 counts anonymous requests per source IP, and on a server every user shares the
 server's IP, so a 403 for one tokenless user parks every tokenless user (and
 nobody with a PAT). A `ponytail:` comment names the fix if it bites: require a
-PAT for GitHub watches on a hosted server.
+PAT for GitHub watches.
 
 **`github-star` requires a PAT.** Page 1 of `/stargazers` is fetched *without*
 `if-none-match` on purpose (it holds the oldest stars and would 304 forever), so

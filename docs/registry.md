@@ -61,45 +61,40 @@ dropped. `getUserRegistry` runs that merge on the way out, which is why the
 settings page needs no read command of its own. Writes go through
 `registry.setSaturnTools` (saved by `saturn_save_tools`) off a fresh read.
 
-The merge is also where the server's mode shows: **hosted, `run_command` is not
-in `allSpecs` at all**, so the row lists 17 tools and a stored grant for the
-shell is dropped on the way out; self-hosted it lists 18.
+The row lists 17 tools. There is no shell tool: `run_command` is not in
+`allSpecs`, so a stored grant naming it is dropped on the way out like any other
+unknown name.
 
 `buildUserCatalog` returns nothing for this kind: the builtins are dispatched by
 name inside `saturn.runTurn`, not through `runner.executeTool`, so a grant chip
 would resolve to something no run pipeline can execute.
 
-**`run_command` is the one builtin that ships off**, and it is the one where the
-tri-state has only two live positions. It is declared write-capable
-(`saturn.POLICY`), so the switch greys `read` out and `canCallTool` refuses one —
-there is nothing a read-only shell could mean once there is no sandbox
-(`docs/open-decisions.md` §1.7). `call_mcp_tool` is the remaining genuine
-tri-state: granted `read`, it refuses a target tool the user themselves
-classified `read+write`.
+Every builtin ships on. `call_mcp_tool` is the one genuine tri-state: granted
+`read`, it refuses a target tool the user themselves classified `read+write`.
 
 `rename_chat` is the one builtin that acts on the chat itself: it renames the
-session the turn is running in (never one the model names), so a chat that opens
-as `chat 3` ends up called what it is about. The system prompt states the chat's
-current name and asks the model to scope the rename to a default one — a title
-the user typed is theirs. That is a request, not a guard: refusing a non-default
-name outright would also refuse "rename this chat to X", which is the one case
-the user definitely meant. Switch the tool off in settings and the names stay
-`chat N`.
+session the turn is running in (never one the model names). It is for "rename
+this chat to X" only. A chat that opens as `chat 3` is titled by
+`saturn.titleSession`, a model call of its own on the first message
+(`docs/ui.md`) and not a tool — so the system prompt states the chat's current
+name and tells the model not to name a default one itself. That is a request,
+not a guard: refusing by name would also refuse the rename the user asked for.
+Switching the tool off in settings therefore stops only on-request renames; new
+chats are still titled.
 
 It is also the second tool `nested` drops, alongside `run_workflow` — a
 `saturn-agent` node without a chat chip binds its session **by name**
 (`saturn.sessionByName`), so a nested turn that renamed itself would orphan the
 node onto a fresh empty chat on every run after that one.
 
-The row holds tools and nothing else. `run_command`'s working directory is per
-chat session (`saturn_session.cwd`, `docs/ui.md`), and exists only self-hosted.
+The row holds tools and nothing else.
 
 ## Secrets never enter the registry row
 
 `auth_token`, the OAuth token set, and a secret variable's value live in the
 `secret` table (`lib/server/secrets.ts`), keyed `(user_id, account)` with the
 accounts `mcp-token:<uuid>`, `mcp-oauth:<uuid>` and `variable:<uuid>`. The
-user-level secrets are `openrouter-key` and `github-pat`. Each value is sealed
+user-level secrets are `openrouter-key`, `anthropic-key` and `github-pat`. Each value is sealed
 with AES-256-GCM under `SATURN_SECRET_KEY` (a fresh nonce per write, the user id
 and account bound in as additional data, so a ciphertext copied onto another row
 fails to open). The account names and the layout are a stored-data format:
@@ -116,7 +111,7 @@ Two rules the rest of the app depends on:
    removes it, and no read path hands a secret to the UI — only a boolean.
    `secrets.set` is where that is enforced, because it is the one place a mistake
    silently destroys the user's key. (`commands.ts` trims page-level keys first,
-   so a pasted trailing newline neither stores nor fails at OpenRouter as an
+   so a pasted trailing newline neither stores nor fails at the provider as an
    opaque 401.)
 2. **Nothing outlives its owner.** `registry.deleteEntry` calls
    `secrets.deleteEntrySecrets`, so deleting an MCP server takes its token, its
@@ -178,12 +173,12 @@ to the model (the Rust's alphabetized `BTreeMap` is gone — §2.1).
 ### The URL policy
 
 **Scheme-only plus the egress guard, on every hop** (`docs/integrations.md` → The
-URL policy): `http.parseRequestUrl`, then — hosted — `http.assertPublicUrl`. That
+URL policy): `http.parseRequestUrl`, then `http.assertPublicUrl`. That
 covers the user's configured server URL **and everything a server hands back** —
 `authorization_servers`, the authorization/token/registration endpoints, the PRM
-resource URL — because on a shared server all of it comes from an untrusted
-account. Self-hosted, the guard is a no-op and a locally-run MCP CLI on
-`http://127.0.0.1:8765/mcp` is the normal case, as it was on the desktop.
+resource URL — because all of it comes from an untrusted account. A locally-run
+MCP CLI on `http://127.0.0.1:8765/mcp` is therefore not reachable: the guard has
+no off switch.
 
 Still exactly **one fetch site**, `mcp.sendGuarded`, which runs both checks on the
 start hop and on every redirect — a 30x must not walk the request onto `file:`,
