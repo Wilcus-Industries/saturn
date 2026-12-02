@@ -403,6 +403,7 @@ export default memo(function Node({
         <button
             type={"button"}
             title={spec.label}
+            aria-label={`${spec.label} port`}
             data-port={"true"}
             data-node-id={node.id}
             data-port-id={spec.id}
@@ -530,6 +531,9 @@ export default memo(function Node({
                         <input
                             value={node.config.model ?? ""}
                             placeholder={entry.config?.[0]?.placeholder}
+                            aria-label={"Model slug"}
+                            spellCheck={false}
+                            autoComplete={"off"}
                             onPointerDown={(e) => e.stopPropagation()}
                             onFocus={onConfigFocus}
                             onBlur={onConfigBlur}
@@ -764,7 +768,8 @@ export default memo(function Node({
                     // string/number are bare value boxes, not category members,
                     // so they deliberately keep a neutral frame — the only shape
                     // whose border is NOT entryStyles(entry).border
-                    className={"relative flex cursor-grab items-stretch rounded border border-foreground/25 bg-background px-2 py-1.5"}
+                    // the field is outline-none; the box shows its focus
+                    className={"relative flex cursor-grab items-stretch rounded border border-foreground/25 bg-background px-2 py-1.5 focus-within:border-foreground/70"}
                 >
                     {isNumber ? (
                         <input
@@ -774,6 +779,7 @@ export default memo(function Node({
                             type={"number"}
                             value={value}
                             placeholder={"0"}
+                            aria-label={"Number value"}
                             onPointerDown={fieldPointerDown}
                             onFocus={onConfigFocus}
                             onBlur={onConfigBlur}
@@ -789,7 +795,9 @@ export default memo(function Node({
                             value={value}
                             wrap={"off"}
                             maxLength={4000}
-                            placeholder={"Value"}
+                            placeholder={"Value…"}
+                            aria-label={"Text value"}
+                            spellCheck={false}
                             onPointerDown={fieldPointerDown}
                             onFocus={onConfigFocus}
                             onBlur={onConfigBlur}
@@ -1047,6 +1055,7 @@ export default memo(function Node({
                         </div>
                         <select
                             value={node.config.operator ?? ""}
+                            aria-label={"Operator"}
                             onPointerDown={(e) => e.stopPropagation()}
                             onFocus={onConfigFocus}
                             onBlur={onConfigBlur}

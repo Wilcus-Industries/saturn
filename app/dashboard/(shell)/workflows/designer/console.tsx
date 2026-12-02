@@ -100,6 +100,8 @@ export default function ConsolePanel({
             </div>
             <div
                 ref={scrollRef}
+                role={"log"}
+                aria-label={"Run output"}
                 onScroll={(e) => {
                     const el = e.currentTarget;
                     stickRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 4;

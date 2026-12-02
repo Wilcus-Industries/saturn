@@ -74,7 +74,7 @@ export default function EntryModal({
                     <button
                         type={"button"}
                         onClick={open}
-                        className={"font-mono text-sm text-blue-400"}
+                        className={"font-mono text-sm text-blue-400 hover:text-blue-300"}
                     >
                         Edit
                     </button>
@@ -113,7 +113,7 @@ export default function EntryModal({
                     value={description}
                     onChange={(e) => setDescription(e.target.value)}
                     placeholder={spec.placeholder}
-                    className={"rounded-lg border border-foreground/15 bg-background px-3 py-2 font-mono text-sm outline-none transition-colors focus:border-foreground/40"}
+                    className={"rounded-lg border border-foreground/15 bg-background px-3 py-2 font-mono text-sm outline-none transition-colors focus:border-foreground/70"}
                 />
                 {spec.hint && (
                     <span className={"font-mono text-xs text-gray-400"}>{spec.hint}</span>

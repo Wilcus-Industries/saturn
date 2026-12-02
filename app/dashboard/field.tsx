@@ -11,7 +11,7 @@ export default function Field({
     label: string;
     rows?: number;
 }) {
-    const controlClass = "rounded-lg border border-foreground/15 bg-background px-3 py-2 font-mono text-sm outline-none transition-colors focus:border-foreground/40";
+    const controlClass = "rounded-lg border border-foreground/15 bg-background px-3 py-2 font-mono text-sm outline-none transition-colors focus:border-foreground/70";
 
     return (
         <label className={"flex flex-col gap-1"}>

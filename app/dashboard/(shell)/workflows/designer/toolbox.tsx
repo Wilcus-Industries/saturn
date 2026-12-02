@@ -552,7 +552,7 @@ export default function Toolbox({
                 {varQ.length === 0 && (
                     <p className={"text-[10px] text-gray-400"}>
                         {q && variables.length > 0
-                            ? `No variables match "${q}"`
+                            ? `No variables match “${q}”`
                             : "None yet — secrets and reusable values live here"}
                     </p>
                 )}

@@ -292,7 +292,7 @@ export default function AgentComposer({
                 className={
                     "flex flex-col gap-1 rounded-2xl border border-foreground/10 " +
                     "bg-foreground/[0.03] p-2 transition-[border-color,box-shadow] " +
-                    "focus-within:border-foreground/25 " +
+                    "focus-within:border-foreground/40 " +
                     "focus-within:shadow-[0_8px_30px_-12px_rgba(0,0,0,0.35)]"
                 }
             >
@@ -331,7 +331,7 @@ export default function AgentComposer({
                             (open ? "text-foreground" : "")
                         }
                     >
-                        <span className={"whitespace-nowrap"}>{selected ? shortName(selected.name) : slugLabel(current)}</span>
+                        <span className={"max-w-48 truncate"}>{selected ? shortName(selected.name) : slugLabel(current)}</span>
                         <span className={"shrink-0 overflow-hidden rounded-full"}>
                             <ModelLogo slug={current} name={selected?.name ?? current} size={16} />
                         </span>
@@ -360,8 +360,11 @@ export default function AgentComposer({
                                     aria-label={"Search models"}
                                     className={
                                         "border-b border-foreground/10 bg-transparent px-3 py-2.5 font-mono " +
-                                        "text-xs outline-none placeholder:text-gray-400"
+                                        "text-xs outline-none placeholder:text-gray-400 " +
+                                        "focus:border-foreground/40"
                                     }
+                                    spellCheck={false}
+                                    autoComplete={"off"}
                                     onChange={(e) => setQ(e.target.value)}
                                     onKeyDown={(e) => {
                                         if (e.key === "Escape") setOpen(false);
@@ -412,7 +415,7 @@ export default function AgentComposer({
                                     ))}
                                     {listed.groups.length === 0 && (
                                         <p className={"p-2 font-mono text-xs text-gray-400"}>
-                                            {q.trim() ? <>No models match &quot;{q}&quot;</> : "Couldn't load models"}
+                                            {q.trim() ? <>No models match “{q}”</> : "Couldn’t load models"}
                                         </p>
                                     )}
                                     {listed.more > 0 && (
@@ -512,7 +515,8 @@ export default function AgentComposer({
                                                         <span
                                                             aria-hidden
                                                             className={
-                                                                "rounded-full transition-all " +
+                                                                "rounded-full transition-[width,height,background-color] " +
+                                                                "motion-reduce:transition-none " +
                                                                 (active
                                                                     ? "h-4 w-3 bg-foreground/80"
                                                                     : "h-1.5 w-1.5 bg-foreground/30")

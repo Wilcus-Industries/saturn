@@ -90,6 +90,7 @@ export default function ModelLogo({
         <img
             src={`https://www.google.com/s2/favicons?domain=${encodeURIComponent(domain)}&sz=128`}
             alt={`${name} logo`}
+            loading={"lazy"}
             referrerPolicy={"no-referrer"}
             draggable={false}
             onError={() => setFailed(domain)}

@@ -84,7 +84,10 @@ export default function VariableModal({
         >
             {/* clicks inside the panel must not reach the backdrop */}
             <div
-                className={"w-full max-w-md rounded-2xl border border-foreground/10 bg-background p-6 shadow-[0_24px_60px_-20px_rgba(0,0,0,0.5)]"}
+                role={"dialog"}
+                aria-modal
+                aria-label={editing ? "Edit variable" : "New variable"}
+                className={"w-full max-w-md overscroll-contain rounded-2xl border border-foreground/10 bg-background p-6 shadow-[0_24px_60px_-20px_rgba(0,0,0,0.5)]"}
                 onClick={(e) => e.stopPropagation()}
             >
                 <form
@@ -125,6 +128,8 @@ export default function VariableModal({
                         required
                         autoFocus
                         maxLength={60}
+                        spellCheck={false}
+                        autoComplete={"off"}
                         value={name}
                         onChange={(e) => setName(e.target.value)}
                     />
@@ -151,6 +156,7 @@ export default function VariableModal({
                         type={secret ? "password" : "text"}
                         required={!editing}
                         autoComplete={"off"}
+                        spellCheck={false}
                         value={value}
                         onChange={(e) => setValue(e.target.value)}
                         placeholder={
@@ -165,7 +171,7 @@ export default function VariableModal({
                         </label>
                     )}
 
-                    {error && <p className={"font-mono text-xs text-red-400"}>{error}</p>}
+                    {error && <p role={"alert"} className={"font-mono text-xs text-red-400"}>{error}</p>}
 
                     <div className={"flex items-center justify-between"}>
                         {editing ? (

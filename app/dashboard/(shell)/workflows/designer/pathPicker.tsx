@@ -114,6 +114,7 @@ export default function PathPicker({
     return (
         <PopoverShell
             anchor={anchor}
+            label={"Pick from sample"}
             onClose={onClose}
             className={
                 "max-h-80 w-80 overflow-auto border border-foreground/15 bg-background p-1 font-mono text-xs shadow-lg"

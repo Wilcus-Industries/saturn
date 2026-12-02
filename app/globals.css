@@ -3,6 +3,17 @@
 :root {
   --background: #ffffff;
   --foreground: #171717;
+  /* native controls (select, checkbox, number spinners) follow the theme */
+  color-scheme: light dark;
+}
+
+/* One keyboard focus ring for everything. In the base layer, so a utility
+   (`outline-none` on a field whose box shows focus instead) still wins. */
+@layer base {
+  :focus-visible {
+    outline: 2px solid color-mix(in srgb, var(--foreground) 55%, transparent);
+    outline-offset: 2px;
+  }
 }
 
 @theme inline {

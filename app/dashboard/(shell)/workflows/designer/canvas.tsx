@@ -802,7 +802,7 @@ export default function Canvas({
                         className={`border border-foreground/15 bg-background px-2 py-0.5
                             font-mono text-xs text-gray-400 transition-colors hover:text-foreground`}
                     >
-                        ⛶ Fit
+                        <span aria-hidden>⛶ </span>Fit
                     </button>
                 )}
             </div>

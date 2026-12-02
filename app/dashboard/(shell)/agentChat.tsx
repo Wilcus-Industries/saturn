@@ -111,7 +111,7 @@ function ToolRow({ part, onOpen }: { part: ToolPart; onOpen?: (id: string) => vo
                 {part.status === "run" ? (
                     <span
                         aria-hidden
-                        className={"h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-amber-400"}
+                        className={"h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-amber-400 motion-reduce:animate-none"}
                     />
                 ) : (
                     <span
@@ -326,7 +326,7 @@ export default function AgentChat({
                     {/* message list — scrolls internally, composer stays pinned.
                         The Viewport sticks to the bottom while deltas stream and
                         lets go the moment the user scrolls up. */}
-                    <ThreadPrimitive.Viewport className={"absolute inset-0 overflow-y-auto"}>
+                    <ThreadPrimitive.Viewport role={"log"} aria-label={"Conversation"} className={"absolute inset-0 overflow-y-auto"}>
                         <div className={"mx-auto flex w-full max-w-2xl flex-col gap-6 py-6"}>
                             <ThreadPrimitive.Messages>
                                 {({ message: m }) =>
@@ -375,11 +375,11 @@ export default function AgentChat({
                                                 m.isLast &&
                                                 streaming && (
                                                     <p className={"font-mono text-xs text-gray-400"}>
-                                                        <span className={"animate-pulse"}>Thinking…</span>
+                                                        <span className={"animate-pulse motion-reduce:animate-none"}>Thinking…</span>
                                                     </p>
                                                 )}
                                             {typeof m.metadata.custom?.error === "string" && (
-                                                <p className={"font-mono text-xs text-red-400/80"}>
+                                                <p role={"alert"} className={"font-mono text-xs text-red-400/80"}>
                                                     {m.metadata.custom.error}
                                                 </p>
                                             )}

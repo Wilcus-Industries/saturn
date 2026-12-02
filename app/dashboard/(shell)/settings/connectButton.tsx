@@ -38,7 +38,7 @@ export default function ConnectButton({
                 type={"button"}
                 disabled={pending}
                 aria-busy={pending}
-                className={"ml-auto text-blue-400"}
+                className={"ml-auto text-blue-400 hover:text-blue-300"}
                 onClick={async () => {
                     setStatus(null);
                     setPending(true);

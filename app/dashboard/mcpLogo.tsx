@@ -58,6 +58,7 @@ export default function McpLogo({
                     : `https://www.google.com/s2/favicons?domain=${encodeURIComponent(domain)}&sz=${size === "fill" ? 128 : 64}`
             }
             alt={`${name} logo`}
+            loading={"lazy"}
             referrerPolicy={"no-referrer"}
             draggable={false}
             onError={() => setStage(stage === "s2" && selfHosted() ? "self" : "tile")}

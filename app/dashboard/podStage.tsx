@@ -217,19 +217,28 @@ export default function PodStage({
                         resize.current?.unobserve(e);
                     };
                 }}
-                role={"button"}
+                // a button's children are presentational to assistive tech, so
+                // the open pod — which holds a form — is a group instead
+                role={inline ? "group" : "button"}
                 tabIndex={inline ? -1 : 0}
                 aria-label={p.label}
-                aria-expanded={open === p.key}
+                aria-expanded={inline ? undefined : open === p.key}
                 className={`group ${still ? "relative" : "absolute top-0 left-0 touch-none will-change-transform"} ${
                     inline ? "z-20 cursor-default" : "cursor-pointer active:z-30 motion-safe:cursor-grab motion-safe:active:cursor-grabbing"
                 }`}
                 onKeyDown={(ev) => {
+                    // Escape closes from inside the open pod's form too, and
+                    // focus returns to the pod rather than dying with the form
+                    if (ev.key === "Escape") {
+                        onOpenChange(null);
+                        ev.currentTarget.focus();
+                        return;
+                    }
                     if (ev.target !== ev.currentTarget) return;
                     if (ev.key === "Enter" || ev.key === " ") {
                         ev.preventDefault();
                         toggle(p.key);
-                    } else if (ev.key === "Escape") onOpenChange(null);
+                    }
                 }}
                 {...(still
                     ? {

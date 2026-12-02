@@ -53,7 +53,7 @@ export default function McpEntryModal({
                     <button
                         type={"button"}
                         onClick={open}
-                        className={"font-mono text-sm text-blue-400"}
+                        className={"font-mono text-sm text-blue-400 hover:text-blue-300"}
                     >
                         Edit
                     </button>

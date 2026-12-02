@@ -190,7 +190,7 @@ export default function SessionPicker({
                     </div>
 
                     {err && (
-                        <p className={"border-t border-foreground/15 p-2 font-mono text-xs text-red-400"}>
+                        <p role={"alert"} className={"border-t border-foreground/15 p-2 font-mono text-xs text-red-400"}>
                             {err}
                         </p>
                     )}

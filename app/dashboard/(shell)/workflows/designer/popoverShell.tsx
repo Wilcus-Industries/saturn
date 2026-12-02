@@ -1,6 +1,6 @@
 "use client";
 
-import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 // distance the panel keeps from every viewport edge when clamped
 const MARGIN = 8;
@@ -22,11 +22,14 @@ const MARGIN = 8;
 // owns `fixed z-50` and the frozen left/top.
 export default function PopoverShell({
     anchor,
+    label,
     className,
     onClose,
     children,
 }: {
     anchor: { x: number; y: number };
+    // the dialog's accessible name
+    label: string;
     className: string;
     onClose: () => void;
     children: ReactNode;
@@ -48,17 +51,34 @@ export default function PopoverShell({
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
 
+    // Escape closes, here rather than per caller: the designer's own Escape
+    // ladder knows its four popovers but not the topbar's issues panel. A ref,
+    // so a caller's inline onClose doesn't re-subscribe every render.
+    const closeRef = useRef(onClose);
+    useEffect(() => {
+        closeRef.current = onClose;
+    });
+    useEffect(() => {
+        const onKeyDown = (e: KeyboardEvent) => {
+            if (e.key === "Escape") closeRef.current();
+        };
+        window.addEventListener("keydown", onKeyDown);
+        return () => window.removeEventListener("keydown", onKeyDown);
+    }, []);
+
     return (
         <>
             <div className={"fixed inset-0 z-40"} onPointerDown={onClose} />
             <div
                 ref={panelRef}
+                role={"dialog"}
+                aria-label={label}
                 style={
                     position
                         ? { left: position.left, top: position.top }
                         : { left: anchor.x, top: anchor.y, visibility: "hidden" }
                 }
-                className={`fixed z-50 ${className}`}
+                className={`fixed z-50 overscroll-contain ${className}`}
             >
                 {children}
             </div>

@@ -163,6 +163,9 @@ export default function AgentPod({
                     <input
                         value={slug}
                         placeholder={byKey[d.node.type]?.config?.[0]?.placeholder}
+                        aria-label={"Model slug"}
+                        spellCheck={false}
+                        autoComplete={"off"}
                         onFocus={snapshot}
                         onBlur={commit}
                         onChange={(e) => setText(d.node.id, "model", e.target.value)}
@@ -244,7 +247,7 @@ export default function AgentPod({
                         onClick={() => setUnfolded(open ? null : d.node.id)}
                         className={"shrink-0 px-1 text-[10px] text-gray-400 hover:text-foreground"}
                     >
-                        {open ? "▾ tools" : "▸ tools"}
+                        <span aria-hidden>{open ? "▾ " : "▸ "}</span>tools
                     </button>
                 ),
                 portId === "tools" && open && checklist(d, chip),
@@ -262,7 +265,7 @@ export default function AgentPod({
             data-pod
             data-dock={agent.id}
             style={{ ...style, width: POD_W }}
-            className={`pod-open absolute z-10 flex select-text flex-col gap-3 overflow-y-auto rounded-xl border border-foreground/15 bg-background p-3 font-mono text-xs ${LIT}`}
+            className={`pod-open absolute z-10 flex select-text flex-col gap-3 overflow-y-auto overscroll-contain rounded-xl border border-foreground/15 bg-background p-3 font-mono text-xs ${LIT}`}
             onPointerDown={stop}
             onKeyDown={(e) => {
                 // Cmd/Ctrl+S still saves (and keeps the browser's save dialog away)
@@ -305,11 +308,12 @@ export default function AgentPod({
                     disabled={systemWired}
                     rows={4}
                     maxLength={4000}
-                    placeholder={"Instructions that shape the agent's behavior"}
+                    placeholder={"Instructions that shape the agent’s behavior…"}
+                    aria-label={"System prompt"}
                     onFocus={snapshot}
                     onBlur={commit}
                     onChange={(e) => setText(agent.id, "system", e.target.value)}
-                    className={`w-full resize-y border border-foreground/15 bg-background px-2 py-1.5 text-xs outline-none placeholder:text-gray-500 ${
+                    className={`w-full resize-y border border-foreground/15 bg-background px-2 py-1.5 text-xs outline-none placeholder:text-gray-500 focus:border-foreground/60 ${
                         systemWired ? "opacity-40" : ""
                     }`}
                 />

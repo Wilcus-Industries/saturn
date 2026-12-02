@@ -175,6 +175,9 @@ first").
 backdrop (click closes; the backdrop freezes canvas pan/zoom) with
 **measure-and-clamp-once** positioning — render `visibility:hidden`, measure in
 `useLayoutEffect`, clamp fully into the viewport with 8px margins, then freeze.
+The panel is a `role="dialog"` named by the required `label` prop, and the shell
+closes on Escape itself, which is what covers the topbar's issues panel (the
+designer's Escape ladder does not know it).
 Each popover keeps its own before-snapshot and commits through `commitConfig` in
 `designer.tsx`, so an editing session is one undo step.
 
@@ -194,8 +197,8 @@ through a memo-safe `onOpenVariable(nodeId)` that resolves the row against a liv
 **The webhook popover touches no graph state.** The secret lives on the
 `workflow` row (`webhook_secret`), not in node config, so there is no undo step:
 it shows the URL `webhook_url` returns (minting the secret on first open) with a
-copy button, a regenerate button (`rotate_webhook_secret` — the old URL stops
-working at once) and a warning that a leaked URL lets anyone trigger the workflow.
+copy button, a two-click regenerate button (`rotate_webhook_secret` — the old
+URL stops working at once, so the first click only arms it) and a warning that a leaked URL lets anyone trigger the workflow.
 Copy needs a secure context, i.e. https or localhost. The handler is a stable
 `onOpenWebhook` prop, the same memo-safe pattern as `onOpenCron`.
 

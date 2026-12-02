@@ -41,11 +41,15 @@ export default function WebhookPopover({
                 setCopied(true);
                 setTimeout(() => setCopied(false), 1500);
             },
-            () => setError("Could not copy"),
+            () => setError("Could not copy — select the URL and copy it by hand"),
         );
     };
 
+    // two-step, like ConfirmButton: regenerating kills the URL callers hold
+    const [armed, setArmed] = useState(false);
     const regenerate = async () => {
+        if (!armed) return setArmed(true);
+        setArmed(false);
         setError(null);
         setPending(true);
         try {
@@ -62,6 +66,7 @@ export default function WebhookPopover({
     return (
         <PopoverShell
             anchor={anchor}
+            label={"Webhook URL"}
             onClose={onClose}
             className={
                 "flex w-80 flex-col gap-2 border border-foreground/15 bg-background p-3 font-mono text-xs shadow-lg"
@@ -70,6 +75,7 @@ export default function WebhookPopover({
             <span className={"text-[11px] text-gray-400"}>Webhook URL</span>
             {/* always rendered, so the shell's one-time clamp measures the final height */}
             <div
+                translate={"no"}
                 className={
                     "min-h-12 select-all break-all border border-foreground/15 bg-foreground/5 p-2 text-[11px]"
                 }
@@ -78,16 +84,16 @@ export default function WebhookPopover({
             </div>
             <div className={"flex items-center gap-2"}>
                 <button type={"button"} onClick={copy} disabled={!url} className={button}>
-                    {copied ? "Copied" : "Copy"}
+                    <span aria-live={"polite"}>{copied ? "Copied" : "Copy"}</span>
                 </button>
                 <button
                     type={"button"}
                     onClick={() => void regenerate()}
                     disabled={!url || pending}
                     title={"The old URL stops working"}
-                    className={button}
+                    className={`${button} ${armed ? "border-red-500 text-red-500" : ""}`}
                 >
-                    {pending ? "…" : "Regenerate"}
+                    {pending ? "Regenerating…" : armed ? "Confirm?" : "Regenerate"}
                 </button>
             </div>
             {error && (

@@ -58,7 +58,7 @@ function WorkflowRuns() {
     return (
         <div className={"flex flex-col gap-6"}>
             <div className={"flex flex-wrap items-baseline gap-x-3 gap-y-1"}>
-                <h1 className={"font-mono text-3xl"}>
+                <h1 className={"font-mono text-3xl break-words"}>
                     {workflow ? (
                         `${workflow.emoji} ${workflow.name}`
                     ) : (

@@ -82,7 +82,7 @@ export default function Topbar({
                 ← Workflows
             </Link>
 
-            <span className={"truncate"}>
+            <span className={"min-w-0 truncate"}>
                 {emoji} {name}
             </span>
 
@@ -147,7 +147,7 @@ export default function Topbar({
                             transition-colors duration-200 hover:bg-red-600 hover:text-white
                             dark:text-red-400`}
                     >
-                        ■ Stop
+                        <span aria-hidden>■ </span>Stop
                     </button>
                 ) : (
                     <button
@@ -160,7 +160,7 @@ export default function Topbar({
                             disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent
                             disabled:hover:text-green-600 dark:text-green-400`}
                     >
-                        ▶ Run
+                        <span aria-hidden>▶ </span>Run
                     </button>
                 )}
                 {/* the workflow this page is editing no longer exists — leave,
@@ -191,6 +191,7 @@ export default function Topbar({
                         setPanelAnchor((cur) => (cur ? null : { x: r.left, y: r.bottom + 4 }));
                     }}
                     title={"Validation issues"}
+                    aria-label={errorCount > 0 ? `${errorCount} validation errors` : `${warningCount} validation warnings`}
                     className={`shrink-0 rounded-full border px-2 py-0.5 text-xs transition-colors duration-200 ${
                         errorCount > 0
                             ? "border-red-500/60 text-red-600 hover:bg-red-500/10 dark:text-red-400"
@@ -204,12 +205,18 @@ export default function Topbar({
             {/* autosave status — one slot, always rendered, so the layout doesn't shift */}
             <span className={"text-xs"} aria-live={"polite"} aria-busy={saving}>
                 {saving ? (
-                    <span className={"text-gray-400"}>{FRAMES[frame]}</span>
+                    <>
+                        <span aria-hidden className={"text-gray-400"}>
+                            {FRAMES[frame]}
+                        </span>
+                        <span className={"sr-only"}>Saving…</span>
+                    </>
                 ) : error ? (
                     <span className={"text-red-500"}>Save failed — retrying</span>
                 ) : dirty ? (
                     <span className={"text-gray-400"} title={"Unsaved changes"}>
-                        ●
+                        <span aria-hidden>●</span>
+                        <span className={"sr-only"}>Unsaved changes</span>
                     </span>
                 ) : (
                     <span className={"text-gray-400"}>Saved</span>
@@ -219,6 +226,7 @@ export default function Topbar({
             {panelAnchor && issues.length > 0 && (
                 <PopoverShell
                     anchor={panelAnchor}
+                    label={"Validation issues"}
                     onClose={() => setPanelAnchor(null)}
                     className={
                         "flex max-h-80 w-96 max-w-[calc(100vw-16px)] flex-col overflow-y-auto border border-foreground/15 bg-background py-1 font-mono text-xs shadow-lg"

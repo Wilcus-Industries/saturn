@@ -21,6 +21,7 @@ export default function ChipInfoPopover({
     return (
         <PopoverShell
             anchor={anchor}
+            label={entry.label}
             onClose={onClose}
             className={
                 "flex w-64 flex-col gap-2 border border-foreground/15 bg-background p-3 font-mono text-xs shadow-lg"
@@ -28,10 +29,10 @@ export default function ChipInfoPopover({
         >
             <div className={"flex items-center gap-2"}>
                 <EntryIcon entry={entry} />
-                <span className={"truncate font-semibold"}>{entry.label}</span>
+                <span className={"min-w-0 truncate font-semibold"}>{entry.label}</span>
             </div>
             {entry.description ? (
-                <p className={"whitespace-pre-wrap text-[11px] text-gray-400"}>{entry.description}</p>
+                <p className={"whitespace-pre-wrap break-words text-[11px] text-gray-400"}>{entry.description}</p>
             ) : (
                 <p className={"text-[11px] text-gray-500"}>No description</p>
             )}

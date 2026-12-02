@@ -17,13 +17,13 @@ const KEY_FORMS: Record<string, { hint: string; field: string; placeholder: stri
     openrouter: {
         hint: "Create a key at openrouter.ai/keys — it funds every call to an OpenRouter model.",
         field: "OpenRouter API key",
-        placeholder: "sk-or-...",
+        placeholder: "sk-or-…",
         cmd: "set_openrouter_key",
     },
     anthropic: {
         hint: "Create a key at console.anthropic.com — it funds every call to an Anthropic model.",
         field: "Anthropic API key",
-        placeholder: "sk-ant-...",
+        placeholder: "sk-ant-…",
         cmd: "set_anthropic_key",
     },
 };

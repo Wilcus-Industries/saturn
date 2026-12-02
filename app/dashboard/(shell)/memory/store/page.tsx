@@ -53,7 +53,7 @@ function MemoryStore() {
             {store && items && (
                 <>
                     <div className={"flex flex-wrap items-baseline gap-x-3 gap-y-1"}>
-                        <h1 className={"font-mono text-3xl"}>
+                        <h1 className={"font-mono text-3xl break-words"}>
                             {store.emoji} {store.name}
                         </h1>
                         <span className={"font-mono text-sm text-gray-400"}>
@@ -62,7 +62,7 @@ function MemoryStore() {
                     </div>
 
                     {store.description && (
-                        <p className={"font-mono text-sm whitespace-pre-wrap text-gray-400"}>
+                        <p className={"font-mono text-sm break-words whitespace-pre-wrap text-gray-400"}>
                             {store.description}
                         </p>
                     )}
@@ -77,7 +77,8 @@ function MemoryStore() {
                                 name={"q"}
                                 value={draft}
                                 onChange={(e) => setDraft(e.target.value)}
-                                placeholder={"Search memories"}
+                                placeholder={"Search memories…"}
+                                aria-label={"Search memories"}
                                 className={`min-w-0 flex-1 rounded-lg border border-foreground/15 bg-background px-3 py-2
                                     font-mono text-sm`}
                             />
@@ -95,7 +96,7 @@ function MemoryStore() {
                                         setDraft("");
                                         setQuery("");
                                     }}
-                                    className={"font-mono text-sm text-blue-400"}
+                                    className={"font-mono text-sm text-blue-400 hover:text-blue-300"}
                                 >
                                     Clear
                                 </button>
@@ -120,7 +121,7 @@ function MemoryStore() {
                                 className={"flex items-start gap-3 rounded-xl border border-foreground/15 p-4"}
                             >
                                 <div className={"flex min-w-0 flex-1 flex-col gap-1"}>
-                                    <p className={"font-mono text-sm whitespace-pre-wrap"}>
+                                    <p className={"font-mono text-sm break-words whitespace-pre-wrap"}>
                                         {item.content}
                                     </p>
                                     <span className={"font-mono text-xs text-gray-400"}>

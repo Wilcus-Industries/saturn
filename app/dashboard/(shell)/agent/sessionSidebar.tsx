@@ -349,7 +349,7 @@ export default function SessionSidebar({
             {/* truncated with the full text on hover, because this has to fit the
                 rail as well as the open column */}
             {err && (
-                <p title={err} className={"shrink-0 truncate px-2 py-1 text-red-400"}>
+                <p role={"alert"} title={err} className={"shrink-0 truncate px-2 py-1 text-red-400"}>
                     {err}
                 </p>
             )}
@@ -362,7 +362,7 @@ export default function SessionSidebar({
 // one entry of the account menu; the rows' own pill, a size up
 const ITEM =
     "cursor-pointer rounded-lg px-3 py-2 text-left outline-none transition-colors " +
-    "hover:bg-foreground/5 focus-visible:bg-foreground/5";
+    "hover:bg-foreground/5 focus-visible:bg-foreground/15";
 
 // Who is signed in, as one button across the bottom of the column, and the
 // account menu it opens: settings, and the way out.
@@ -441,7 +441,7 @@ function UserRow({ label, open }: { label: string; open: boolean }) {
                     "transition-colors " +
                     (shown
                         ? "bg-foreground/10"
-                        : "hover:bg-foreground/5 focus-visible:bg-foreground/5")
+                        : "hover:bg-foreground/5 focus-visible:bg-foreground/15")
                 }
             >
                 <span className={GUTTER}>
@@ -517,7 +517,7 @@ function UserRow({ label, open }: { label: string; open: boolean }) {
                                     // eslint-disable-next-line @next/next/no-location-assign-relative-destination
                                     .finally(() => window.location.assign("/login"))
                             }
-                            className={`${ITEM} text-red-400 hover:bg-red-400/10 focus-visible:bg-red-400/10`}
+                            className={`${ITEM} text-red-400 hover:bg-red-400/10 focus-visible:bg-red-400/20`}
                         >
                             Sign out
                         </button>

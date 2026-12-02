@@ -56,7 +56,7 @@ function ImportSkillButton({ onSaved }: { onSaved: () => void }) {
                     }}
                 />
             </label>
-            {error && <p className={"font-mono text-xs text-red-400"}>{error}</p>}
+            {error && <p role={"alert"} className={"font-mono text-xs text-red-400"}>{error}</p>}
         </>
     );
 }
@@ -328,7 +328,7 @@ export default function Settings() {
 
                         <SecretForm
                             field={"Fine-grained personal access token (read-only)"}
-                            placeholder={"github_pat_..."}
+                            placeholder={"github_pat_…"}
                             isSet={patSet}
                             cmd={"set_github_pat"}
                             onSaved={reload}

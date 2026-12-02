@@ -56,9 +56,12 @@ export default function ModalShell({
                 >
                     {/* clicks inside the panel must not reach the backdrop */}
                     <div
+                        role={"dialog"}
+                        aria-modal
+                        aria-label={title}
                         className={
                             wide
-                                ? `max-h-[85vh] w-full max-w-lg overflow-y-auto rounded-2xl border border-foreground/10 bg-background p-6 shadow-[0_24px_60px_-20px_rgba(0,0,0,0.5)]`
+                                ? `max-h-[85vh] w-full max-w-lg overflow-y-auto overscroll-contain rounded-2xl border border-foreground/10 bg-background p-6 shadow-[0_24px_60px_-20px_rgba(0,0,0,0.5)]`
                                 : `w-full max-w-md rounded-2xl border border-foreground/10 bg-background p-6 shadow-[0_24px_60px_-20px_rgba(0,0,0,0.5)]`
                         }
                         onClick={(e) => e.stopPropagation()}
@@ -81,7 +84,7 @@ export default function ModalShell({
 
                             {children}
 
-                            {error && <p className={"font-mono text-xs text-red-400"}>{error}</p>}
+                            {error && <p role={"alert"} className={"font-mono text-xs text-red-400"}>{error}</p>}
 
                             <ActionButton
                                 className={`self-end rounded-full border border-foreground px-4 py-2

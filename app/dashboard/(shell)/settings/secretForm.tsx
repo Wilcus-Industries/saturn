@@ -52,7 +52,7 @@ export default function SecretForm({
                 placeholder={isSet ? "•••• Set — leave blank to keep" : placeholder}
             />
 
-            {error && <p className={"font-mono text-xs text-red-400"}>{error}</p>}
+            {error && <p role={"alert"} className={"font-mono text-xs text-red-400"}>{error}</p>}
 
             <div className={"flex items-center gap-4"}>
                 {isSet && (

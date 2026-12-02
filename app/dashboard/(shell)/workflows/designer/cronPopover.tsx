@@ -22,6 +22,7 @@ export default function CronPopover({
     return (
         <PopoverShell
             anchor={anchor}
+            label={"Schedule"}
             onClose={onClose}
             className={"w-72 border border-foreground/15 bg-background p-3 shadow-lg"}
         >
