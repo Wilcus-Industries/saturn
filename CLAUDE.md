@@ -11,8 +11,11 @@ Router, `next start`) with better-auth for sign-in and Postgres for data. The
 pages are client components that talk to the server through one RPC route and
 one event stream; the server side is `lib/server/*.ts`. Each account sees only
 its own workflows, registry, chats and secrets. Every account is untrusted and
-there is no mode that changes it: no shell tool, no local model provider, no
-private-network egress (`docs/open-decisions.md` §4.12).
+there is no mode that changes it: the Saturn server gives no account a shell
+tool, file access, a local model provider or private-network egress
+(`docs/open-decisions.md` §4.12). What an account may do is drive a **computer**
+it paired: a Linux machine on its own tailnet, reached only through its own
+tailnet (`docs/computers.md`).
 
 It was a single-user Tauri desktop app (Rust backend) until the 2026-11-30 port;
 `docs/open-decisions.md` keeps that history, marked where the port superseded it.
@@ -27,8 +30,9 @@ Subsystem detail lives in `docs/` — read the one your task touches, not all of
 | `docs/designer.md` | designer canvas: gestures, toolbox, popovers, docking and the agent pod, validation surfacing, the docked agent panel, `geometry.ts` |
 | `docs/nodes.md` | node catalog (`catalog.json` / `lib/workflow.ts`) + the `agent` node, grants, memory tools |
 | `docs/workflows.md` | Postgres schema, the run pipeline, the cron scheduler, the interpreter and its golden fixtures |
-| `docs/registry.md` | `registry_entry` — MCP servers, skills, memory stores, variables, and Saturn's own builtin tools; the `secret` table |
+| `docs/registry.md` | `registry_entry` — MCP servers, skills, memory stores, variables, computers, and Saturn's own builtin tools; the `secret` table |
 | `docs/integrations.md` | outbound senders (Discord/Telegram/HTTP) + inbound events (Discord Gateway, Telegram poller, GitHub poller, webhook route) |
+| `docs/computers.md` | paired computers: the per-user tailnet, setup over ssh, the `saturnd` daemon and its HTTP contract, the `use_computer` loop, sessions, reset/delete, manual uninstall |
 | `docs/open-decisions.md` | decisions taken, deliberate divergences, and deferred work. **Read before "fixing" anything that looks wrong.** |
 
 ## Commands
@@ -36,7 +40,7 @@ Subsystem detail lives in `docs/` — read the one your task touches, not all of
 - `npm run db:migrate` — applies `db/schema.sql` (idempotent) to `DATABASE_URL`, else the one in `.env.local`. Run it after pulling a schema change
 - `npm run dev` — `next dev` on :3000, with all four background loops live (`instrumentation.ts`). One `next dev` per checkout: a second is refused. Hot reload works from `localhost` and from `BETTER_AUTH_URL`'s hostname only (`allowedDevOrigins` in `next.config.ts`, read through `env.baseUrl`)
 - `npm run build` / `npm start` — `next build`, then `next start`: the production server. The build starts no loop and opens no database connection (`env.ts` getters, `instrumentation.ts`)
-- `npm test` — `vitest run`: 32 files, 360 tests, including the 47 golden interpreter fixtures and the 30 validator cases in `fixtures/validation.json`. **The only test suite.** It migrates and uses `saturn_test`, never the dev database (`vitest.config.ts` pins the env)
+- `npm test` — `vitest run`: 35 files, 386 tests, including the 48 golden interpreter fixtures and the 32 validator cases in `fixtures/validation.json`. **The only test suite.** It migrates and uses `saturn_test`, never the dev database (`vitest.config.ts` pins the env)
 - `npm run lint` — regenerates-and-compares `catalog.json`, then ESLint. **`catalog.json` is generated** from `lib/integrations.ts`; edit a descriptor there and run `node scripts/gen-catalog.mjs` or the check fails
 - `npx tsc --noEmit -p .` — the type check. `call()` is untyped, so a renamed command still compiles: grep `lib/server/commands.ts`
 
@@ -79,6 +83,11 @@ Otherwise no HTTP client, no cron package, no WebSocket package, no crypto
 package: global `fetch` with `redirect: "manual"`, `lib/cron.ts`, Node's built-in
 `WebSocket`, `node:crypto`. The security headers and CSP live in `next.config.ts`.
 
+Computers need three system binaries on the server, `tailscale`, `tailscaled`
+and `ssh`; without them the Computers page shows a "not available" notice and
+nothing else changes. The daemon (`computer/saturnd.py`) is stdlib-only Python 3
+and runs on the paired box, never on the server.
+
 ## Architecture map
 
 **The graph is the product.** A workflow is a node graph (`graph` jsonb on the
@@ -110,7 +119,8 @@ connection per distinct bot token across all users.
 
 **What nodes exist** comes from `catalog.json` — imported by the client-safe
 `lib/workflow.ts` and by the server alike — merged with the user's own registry
-entries (`lib/registry.ts` `buildUserCatalog`) and one chip per Saturn Agent
+entries (`lib/registry.ts` `buildUserCatalog`, which includes one `computer:<uuid>`
+chip per paired computer, granting an agent `use_computer`) and one chip per Saturn Agent
 chat (`saturn.sessionCatalog`) into one `byKey` map (`workflow.byKey`) threaded
 through designer and interpreter alike.
 
@@ -138,7 +148,7 @@ or in the named module's header comment.
 
 **Process model** (`docs/open-decisions.md` §4.6)
 
-- **One long-lived Node process, one instance.** In-process state is relied on, not incidental — the event bus, the OAuth pending map, turn claims, cancel signals, the background loops and the rest that §4.6 lists; a second instance would miss events and double-poll Telegram (409s) and Discord. Never serverless, never two replicas. State that both the loops and the route handlers touch lives on `globalThis`, so HMR and Next's separate bundling of `instrumentation.ts` and the route handlers share one copy.
+- **One long-lived Node process, one instance.** In-process state is relied on, not incidental — the event bus, the OAuth pending map, turn claims, cancel signals, the background loops and the rest that §4.6 lists; a second instance would miss events and double-poll Telegram (409s) and Discord. Never serverless, never two replicas. State that both the loops and the route handlers touch lives on `globalThis`, so HMR and Next's separate bundling of `instrumentation.ts` and the route handlers share one copy. The computer state is there too: `__saturnTailnets` (each user's `tailscaled` child), `__saturnComputerSetups` (one setup per user) and `__saturnComputerBusy` (one `use_computer` task per session).
 - **A delivery is fire-and-forget.** `events.ingestEvent` runs the whole workflow and resolves when it is done: `void ingestEvent(...).catch(...)`, never awaited on a socket, poll or HTTP request path. The webhook route answers 202 before the run starts.
 - **Hold no pool client across a network call.** `db` is one `pg` Pool; take a client (`withTx`) only for a multi-statement write and release it before any fetch.
 
@@ -159,8 +169,9 @@ or in the named module's header comment.
 **Secrets** (`docs/registry.md`, `lib/server/secrets.ts`)
 
 - **They live in the `secret` table, sealed with AES-256-GCM under `SATURN_SECRET_KEY`**, with `user_id` and the account name bound in as additional data, so a ciphertext copied onto another row fails to open. The layout and the account names (`Secret`) are a stored-data format; losing or changing the key makes every secret unreadable.
-- **Write-only, everywhere** (MCP `auth_token`, the OAuth set, secret variable values, the OpenRouter key, the Anthropic key, the GitHub PAT): blank input keeps the stored value, an explicit clear removes it, and no read path returns a secret — only a boolean. `secrets.set` enforces it; `registry.getUserRegistry` projects `has_token`/`connected` and never the value.
+- **Write-only, everywhere** (MCP `auth_token`, the OAuth set, secret variable values, the OpenRouter key, the Anthropic key, the GitHub PAT, the Tailscale auth key): blank input keeps the stored value, an explicit clear removes it, and no read path returns a secret — only a boolean. `secrets.set` enforces it; `registry.getUserRegistry` projects `has_token`/`connected` and never the value.
 - **Nothing outlives its owner.** `registry.deleteEntry` calls `secrets.deleteEntrySecrets`; deleting the user cascades the rest. An orphaned secret is a real leak — the row that gave it meaning is gone.
+- **The two computer secrets.** `tailnet-key` is user-level (`deleteEntrySecrets` must never sweep it) and reaches `tailscale up` on stdin, never argv. `computer-token:<id>` is minted by the server at setup and sealed only after the row is saved; it is never shown to anyone, `getUserRegistry` projects only `has_token`, and `deleteEntrySecrets` removes it with the row. The ssh password is never stored, and setup's console drops any line carrying it or the token.
 - **Graphs and logs only ever carry the `{{var:<uuid>}}` sentinel.** Plaintext substitution happens at exactly two points of consumption: `integrations.execute` and `events.getEventSubscriptions`.
 - **A bot token may only ever appear as `events.fp(token)`.** Every subscription the feed hands out fingerprints its token under `JSON.stringify` and `console.log`; `telegram.ts` never formats a fetch error or URL (the token rides in the path); `gateway.ts`'s `Conn` holds no token at all; senders render failures through `http.netError`, which echoes neither.
 - **Nothing in `mcp.ts` or `inbound.ts` logs** a token, code, PKCE verifier, webhook secret or payload. The OAuth callback returns to settings with `?connected=<entryId>` or `?connect_error=<message>`, never a token or code in a URL.
@@ -168,7 +179,8 @@ or in the named module's header comment.
 **Every account is untrusted** (`docs/open-decisions.md` §4.12)
 
 - **There is no self-hosted mode and no flag that grants an account more.** The shell tool (`run_command`, `bash.ts`), the per-chat working directory, the local Claude Code provider and the private-network egress bypass were removed together with `SATURN_SELF_HOSTED`; none of them may come back behind a setting an account can reach.
-- **Saturn Agent has no shell and no file access.** `run_command` is in neither `allSpecs` nor `dispatch`; a stored or forged grant naming it is dropped by `saturn.mergeTools` and reaches `unknown tool`. `saturn.test.ts` "run_command does not exist on any path" pins it.
+- **The ban covers the Saturn server** (amended 2026-12-02, §4.12 and §4.16). No account gets a shell, file access or private-network reach *on the server*. An account may drive a computer it paired on its own tailnet: a `use_computer` task clicks, types and, with the computer's shell toggle on, runs commands there as the box's unprivileged `saturn` user.
+- **Saturn Agent has no shell and no file access.** `run_command` is in neither `allSpecs` nor `dispatch`; a stored or forged grant naming it is dropped by `saturn.mergeTools` and reaches `unknown tool`. `saturn.test.ts` "run_command does not exist on any path" pins it. The computer loop's `run_command` is an action sent to the paired computer's daemon, offered only inside `computerLoop.ts`; it is not a Saturn tool and runs nothing on the server. The chat has no `use_computer` either.
 - **`http.egress.allowPrivateForTests` is a test seam, not a mode.** It exists so suites can point the guarded fetch paths at a loopback peer; nothing but a test file may set it, and no environment variable, setting or request does.
 
 **Model calls**
@@ -183,12 +195,20 @@ or in the named module's header comment.
 - **Two layers, both on every hop.** `http.parseRequestUrl` is scheme-only (`http`/`https`). `http.assertPublicUrl` is the egress guard, always on: it resolves DNS and refuses loopback, private, link-local, CGNAT, unique-local and metadata addresses. Both run on the first hop and on every redirect, for the http-request node (`http.send`) and for every MCP and OAuth hop.
 - **Every fetch in `mcp.ts` goes through the single `sendGuarded` site.** Adding a second fetch site is how the guard gets skipped.
 - **Redirects are followed manually** (`redirect: "manual"`) and re-checked per hop; fetch's own follower would chase a 30x onto `169.254.169.254` or off http(s).
+- **Every call to a computer's daemon goes through the single private `connect` in `computer.ts`** (`daemonJson`, `daemonScreen`). It reads the row with `user_id`, pins the target with `checkTarget` — a `*.ts.net` name in that user's own peer list with an IPv4 in `100.64.0.0/10` — dials through that user's own tailscaled proxy, verifies TLS against the name, uses a const path set and follows no redirect. The tailnet proxy would dial loopback or metadata addresses, so the peer-list pin is the guard; `http.assertPublicUrl` is untouched. A second way to reach a daemon is how the guard gets skipped. `computer.seam` is a test seam, like `allowPrivateForTests`.
 - Per-provider senders keep untrusted config out of the fetch target — exact-host allowlists (`===`, never `includes`) and strict id/token charset checks, because a Discord channel id and a Telegram bot token are interpolated into the request path.
 
 **Inbound HTTP** (`lib/server/inbound.ts`)
 
 - **The webhook route is no oracle.** Every verification failure — malformed id, unknown workflow, unprovisioned or wrong secret, inactive workflow, no webhook node — is the same 404; the secret is compared in constant time (a missing secret still pays one compare). It is rate-limited per workflow only *after* the secret verifies, so wrong guesses cannot lock out the real caller.
 - **MCP OAuth pending state is single-use and user-bound.** `finishMcpConnect` deletes the `state` entry before checking it, accepts it only from the user who began the flow and within `PENDING_TTL_MS`, and refuses a token for a server whose URL changed mid-flow. The PKCE verifier and client secret never leave the process.
+
+**Computers** (`docs/computers.md`, `docs/open-decisions.md` §4.16)
+
+- **`lib/server/tailnet.ts` is the only module on the server that spawns a child process** — `tailscaled`, `tailscale` and `ssh`, resolved on a const `PATH`. Every child gets `childEnv`: that `PATH`, a private `HOME` and `LANG`, never `process.env`, which holds `SATURN_SECRET_KEY` and `DATABASE_URL`. Secrets reach a child on stdin or through askpass's env, never argv.
+- **`tailscale up` always carries `--shields-up`** (`tailnet.upArgs`). A userspace `tailscaled` forwards inbound tailnet connections to this host's loopback; without the flag any machine on a user's tailnet reaches Postgres, the app and other users' proxy ports.
+- **One userspace `tailscaled` per user, joined with that user's own key.** A user's computers are reached only through that process (its HTTP proxy, or `tailscale nc` for setup's ssh), never through the server's network or another user's tailnet. Started lazily, `--state=mem:`, stopped after 10 idle minutes or when the key changes, at most 20 at once.
+- **The model loop runs on the server.** `use_computer` runs on the calling agent's own model through `runner.modelKey`; a computer only ever receives its own daemon token and the actions, never a model key or any other secret, and the screenshot is never stored.
 
 **Cache coherence**
 

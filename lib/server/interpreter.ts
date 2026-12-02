@@ -25,11 +25,12 @@
 // `if` compares and how a number prints. Every cap is a `.length` cap, i.e.
 // UTF-16 code units — which is what the golden fixtures count.
 
-import { ALL_TOOLS, MAX_GRANTED_SKILLS, MAX_GRANTED_TOOLS, parseToolExclusions } from "@/lib/agent";
+import { ALL_TOOLS, MAX_GRANTED_SKILLS, MAX_GRANTED_TOOLS, parseToolExclusions, USE_COMPUTER } from "@/lib/agent";
 import { integrationProviderId } from "@/lib/integrations";
 import type { ConsoleLine } from "@/lib/ipc";
 import { variableIdFromNodeType, variableSentinel } from "@/lib/registry";
 import {
+    computerIdFromNodeType,
     describeImage,
     memoryIdFromNodeType,
     type Request,
@@ -122,8 +123,9 @@ const own = <T>(o: Record<string, T> | null | undefined, k: string): T | undefin
 export type SendFn = (provider: string, config: Record<string, string>, message: string) => Promise<string>;
 export type ModelFn = (req: Request) => Promise<Turn>;
 /** The first argument routes an agent's granted-tool call to the local memory
- *  store instead of an MCP server. Throws the tool's error message. */
-export type ToolFn = (isMemory: boolean, entryId: string, toolName: string, input: string) => Promise<string>;
+ *  store instead of an MCP server; the last is the calling agent's model slug
+ *  (use_computer runs its inner loop on it). Throws the tool's error message. */
+export type ToolFn = (isMemory: boolean, entryId: string, toolName: string, input: string, model: string) => Promise<string>;
 
 /** The injected effects. The golden fixtures stub all five; production wires the
  *  real clients in runner.ts.
@@ -340,9 +342,10 @@ export async function runWorkflow(
             // declared value output when their flow step runs
             case "integration":
                 return stashed(node, portId, key);
-            // mcp/skill nodes are grant chips — never evaluated as values
+            // mcp/skill/computer nodes are grant chips — never evaluated as values
             case "mcp":
             case "skill":
+            case "computer":
                 return "";
             // a memory chip, or a type that is not in the catalog at all (a
             // deleted registry entry, a graph from a newer build)
@@ -499,6 +502,7 @@ export async function runWorkflow(
                         case "mcp":
                         case "skill":
                         case "session":
+                        case "computer":
                             warn(`"${label(node)}" is not executable — skipped`);
                             next = "out";
                             break;
@@ -601,8 +605,15 @@ export async function runWorkflow(
             // the source must resolve to a LIVE mcp chip entry: retired per-tool
             // types still parse but render "(deleted)" and must grant nothing
             const e = src && entry(src.type);
-            const isChip = !!e && !e.missing && e.category === "mcp" && typeof e.toolName === "string";
-            const ref = src && isChip ? toolRefFromNodeType(src.type) : null;
+            const live = !!src && !!e && !e.missing;
+            // a live computer chip grants exactly use_computer on that row
+            const computerId = live && e.category === "computer" ? computerIdFromNodeType(src.type) : null;
+            const ref =
+                computerId !== null
+                    ? { entryId: computerId, toolName: USE_COMPUTER, exclude: [] }
+                    : live && e.category === "mcp" && typeof e.toolName === "string"
+                      ? toolRefFromNodeType(src.type)
+                      : null;
             if (!src || !ref) {
                 warn(`agent: tool edge from "${src ? label(src) : edge.from.nodeId}" is not an MCP server — ignored`);
                 continue;

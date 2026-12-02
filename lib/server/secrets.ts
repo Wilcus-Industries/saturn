@@ -42,6 +42,10 @@ import { env } from "@/lib/server/env";
  * - `mcp-token:<uuid>` — a registry entry's manual bearer token (`auth_token`)
  * - `mcp-oauth:<uuid>` — that entry's whole `McpOauth` set, as JSON
  * - `variable:<uuid>`  — a *secret* variable's plaintext value
+ * - `tailnet-key`      — the user's Tailscale auth key (tailnet.ts). User-level:
+ *   `deleteEntrySecrets` must never sweep it.
+ * - `computer-token:<uuid>` — a computer's daemon bearer token, minted by the
+ *   server at setup (computer.ts) and never shown to anyone
  *
  * The `<kind>:<uuid>` shape is what makes an entry id unambiguous: three
  * different secrets can belong to the same registry entry, and
@@ -62,6 +66,8 @@ export class Secret {
     static McpToken = (id: string) => new Secret(`mcp-token:${id}`);
     static McpOauth = (id: string) => new Secret(`mcp-oauth:${id}`);
     static Variable = (id: string) => new Secret(`variable:${id}`);
+    static readonly TailnetKey = new Secret("tailnet-key");
+    static ComputerToken = (id: string) => new Secret(`computer-token:${id}`);
 
     account(): string {
         return this.name;
@@ -147,8 +153,11 @@ export async function set(userId: string, secret: Secret, value: string | null, 
  * here in the same change. Idempotent.
  */
 export async function deleteEntrySecrets(userId: string, entryId: string): Promise<void> {
-    const accounts = [Secret.McpToken(entryId), Secret.McpOauth(entryId), Secret.Variable(entryId)].map((s) =>
-        s.account(),
-    );
+    const accounts = [
+        Secret.McpToken(entryId),
+        Secret.McpOauth(entryId),
+        Secret.Variable(entryId),
+        Secret.ComputerToken(entryId),
+    ].map((s) => s.account());
     await db.query(`delete from secret where user_id = $1 and account = any($2)`, [userId, accounts]);
 }

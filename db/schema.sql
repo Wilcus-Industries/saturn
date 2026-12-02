@@ -79,7 +79,7 @@ create index if not exists workflow_run_recent on workflow_run (workflow_id, sta
 create table if not exists registry_entry (
     user_id     text not null references "user"(id) on delete cascade,
     id          uuid not null,
-    kind        text not null,  -- 'mcp' | 'skill' | 'memory' | 'variable' | 'saturn'
+    kind        text not null,  -- 'mcp' | 'skill' | 'memory' | 'variable' | 'saturn' | 'computer'
     name        text not null,
     emoji       text not null default '',
     description text not null default '',

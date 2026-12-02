@@ -1,5 +1,6 @@
 // Port of the desktop app's registry.rs: the user's own node types — MCP servers,
-// skills, memory stores, variables, and Saturn's builtin-tools row — and the
+// skills, memory stores, variables, paired computers (`saveComputer`,
+// `computerRow`; the daemon side is computer.ts), and Saturn's builtin-tools row — and the
 // CRUD the settings/designer forms drive. The client-safe half (types, caps,
 // the uuid check, `canCallTool`, `buildUserCatalog`) is `lib/registry.ts`, and
 // this file imports it rather than restating it.
@@ -36,6 +37,13 @@ import { MEMORY_ID, TOOLS_ID, mergeTools as mergeSaturnTools } from "@/lib/serve
 import { deleteEntrySecrets, get, has, Secret, set } from "@/lib/server/secrets";
 import {
     buildUserCatalog as buildCatalogRows,
+    COMPUTER_SESSION_RE,
+    type ComputerConfig,
+    type ComputerLimits,
+    DEFAULT_COMPUTER_LIMITS,
+    DEFAULT_COMPUTER_SESSION,
+    MAX_COMPUTER_LIMITS,
+    MAX_COMPUTER_SESSIONS,
     MAX_MCP_TOOLS,
     type McpTool,
     type RegistryEntryRow,
@@ -98,9 +106,23 @@ type Config = {
     secret: boolean;
     /** variable — the plaintext of a NON-secret variable only */
     value: string;
+} & ComputerConfig; // computer — `host` is set on computer rows only
+
+const EMPTY: Config = {
+    serverUrl: "",
+    tools: [],
+    secret: false,
+    value: "",
+    host: "",
+    port: 0,
+    sessions: [DEFAULT_COMPUTER_SESSION],
+    screen: true,
+    shell: true,
+    sshUser: "",
+    limits: DEFAULT_COMPUTER_LIMITS,
 };
 
-const EMPTY: Config = { serverUrl: "", tools: [], secret: false, value: "" };
+const COMPUTER_EMOJI = "\u{1F5A5}️";
 
 /** One MCP entry WITH its credentials. Server-side only: nothing on this may be
  *  returned to the client. */
@@ -144,6 +166,32 @@ function optionalId(id: string | null | undefined): string | null {
     return canon;
 }
 
+/** Each limit an integer in [1, MAX_COMPUTER_LIMITS]; a missing or non-numeric
+ *  one takes its default. Applied on read too, so the ceilings hold however the
+ *  row was written. */
+export function clampLimits(raw: unknown): ComputerLimits {
+    const o = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+    const out = { ...DEFAULT_COMPUTER_LIMITS };
+    for (const k of Object.keys(out) as (keyof ComputerLimits)[]) {
+        const n = o[k];
+        if (typeof n === "number" && Number.isFinite(n)) {
+            out[k] = Math.min(Math.max(Math.round(n), 1), MAX_COMPUTER_LIMITS[k]);
+        }
+    }
+    return out;
+}
+
+/** The session list a save may store: 1..MAX_COMPUTER_SESSIONS valid names,
+ *  deduped. A trust boundary — every name reaches the daemon. */
+export function parseSessions(raw: unknown): string[] {
+    const bad = new Error(`Sessions: 1-${MAX_COMPUTER_SESSIONS} names of lowercase letters, digits and dashes`);
+    if (!Array.isArray(raw)) throw bad;
+    const names = [...new Set(raw)];
+    if (!names.length || names.length > MAX_COMPUTER_SESSIONS) throw bad;
+    if (!names.every((n) => typeof n === "string" && COMPUTER_SESSION_RE.test(n))) throw bad;
+    return names as string[];
+}
+
 // a config that will not parse is treated as empty rather than fatal — the row
 // still renders, exactly as a null jsonb column did
 function parseConfig(raw: unknown): Config {
@@ -152,17 +200,39 @@ function parseConfig(raw: unknown): Config {
         typeof c.serverUrl === "string" &&
         Array.isArray(c.tools) &&
         typeof c.secret === "boolean" &&
-        typeof c.value === "string";
-    return ok ? c : { ...EMPTY };
+        typeof c.value === "string" &&
+        typeof c.host === "string" &&
+        Number.isInteger(c.port) &&
+        typeof c.screen === "boolean" &&
+        typeof c.shell === "boolean" &&
+        typeof c.sshUser === "string";
+    if (!ok) return { ...EMPTY };
+    let sessions = EMPTY.sessions;
+    try {
+        sessions = parseSessions(c.sessions);
+    } catch {}
+    return { ...c, sessions, limits: clampLimits(c.limits) };
 }
 
-/** Defaults left out, as serde's `skip_serializing_if` did. */
+const computerOf = (c: Config): ComputerConfig => ({
+    host: c.host,
+    port: c.port,
+    sessions: c.sessions,
+    screen: c.screen,
+    shell: c.shell,
+    sshUser: c.sshUser,
+    limits: c.limits,
+});
+
+/** Defaults left out, as serde's `skip_serializing_if` did. The computer
+ *  fields ride together, on rows with a host only. */
 const configJson = (c: Config): string =>
     JSON.stringify({
         ...(c.serverUrl ? { serverUrl: c.serverUrl } : {}),
         ...(c.tools.length ? { tools: c.tools } : {}),
         ...(c.secret ? { secret: true } : {}),
         ...(c.value ? { value: c.value } : {}),
+        ...(c.host ? computerOf(c) : {}),
     });
 
 const parseOauth = (raw: string | null): McpOauth => {
@@ -264,6 +334,7 @@ export async function getUserRegistry(userId: string): Promise<Entry[]> {
         rows.map(async (row): Promise<Entry> => {
             const config = parseConfig(row.config);
             const isVariable = row.kind === "variable";
+            const isComputer = row.kind === "computer";
             return {
                 id: row.id,
                 kind: row.kind,
@@ -285,7 +356,7 @@ export async function getUserRegistry(userId: string): Promise<Entry[]> {
                     ? config.secret
                         ? await has(userId, Secret.Variable(row.id))
                         : config.value !== ""
-                    : await has(userId, Secret.McpToken(row.id)),
+                    : await has(userId, isComputer ? Secret.ComputerToken(row.id) : Secret.McpToken(row.id)),
                 // `(oauth->>'accessToken' <> '')`: presence of the OAuth item is
                 // NOT enough — the pending set written before the redirect has no
                 // access token yet and must not read as connected.
@@ -293,6 +364,7 @@ export async function getUserRegistry(userId: string): Promise<Entry[]> {
                 secret: isVariable && config.secret,
                 // a secret variable's value is never projected here
                 value: isVariable && !config.secret ? config.value : "",
+                ...(isComputer ? { computer: computerOf(config) } : {}),
             };
         }),
     );
@@ -385,6 +457,20 @@ export async function freshMcpToken(
         oauth = { ...(await flight) };
     }
     return [oauth.accessToken || null, oauth];
+}
+
+/** One computer's row, for the daemon client (computer.ts). Never the token.
+ *  An unknown, malformed or foreign id is "Not found". */
+export async function computerRow(userId: string, id: string): Promise<{ name: string; config: ComputerConfig }> {
+    const canon = canonId(id);
+    const { rows } = canon
+        ? await db.query(`select name, config from registry_entry where user_id = $1 and id = $2 and kind = 'computer'`, [
+              userId,
+              canon,
+          ])
+        : { rows: [] };
+    if (!rows[0]) throw new Error("Not found");
+    return { name: rows[0].name, config: computerOf(parseConfig(rows[0].config)) };
 }
 
 /** One variable's plaintext. Secret variables come from `secrets.ts`, regular
@@ -653,6 +739,69 @@ export async function saveVariable(
     return newId;
 }
 
+/** What a computer save may change. Setup writes the address half, settings
+ *  the rest; a field left out keeps the stored value. */
+export type ComputerFields = {
+    name?: string;
+    emoji?: string;
+    description?: string;
+    host?: string;
+    port?: number;
+    sshUser?: string;
+    sessions?: unknown;
+    screen?: boolean;
+    shell?: boolean;
+    limits?: unknown;
+};
+
+/**
+ * Creates (setup — it always has a host) or updates (settings, a re-run setup)
+ * one computer, and returns its id. No `id` with a host already paired updates
+ * that row, so setting the same machine up twice makes one computer. The
+ * daemon token is not written here: the setup job stores it once this returns,
+ * so a refused save never leaves a token with no row.
+ */
+export async function saveComputer(userId: string, id: string | null, f: ComputerFields): Promise<string> {
+    let existingId = optionalId(id);
+    if (!existingId && f.host) {
+        const { rows } = await db.query(
+            `select id from registry_entry where user_id = $1 and kind = 'computer' and config->>'host' = $2 limit 1`,
+            [userId, f.host],
+        );
+        existingId = rows[0]?.id ?? null;
+    }
+    if (f.limits !== undefined && (!f.limits || typeof f.limits !== "object" || Array.isArray(f.limits))) {
+        throw new Error("Invalid limits");
+    }
+    if (f.port !== undefined && !(Number.isInteger(f.port) && f.port > 0 && f.port < 65536)) {
+        throw new Error("Invalid port");
+    }
+    const stored = existingId ? await readConfig(userId, existingId, "computer") : { ...EMPTY };
+    if (!stored) throw new Error("Not found");
+    const config: Config = {
+        ...stored,
+        ...(f.host !== undefined ? { host: f.host } : {}),
+        ...(f.port !== undefined ? { port: f.port } : {}),
+        ...(f.sshUser !== undefined ? { sshUser: f.sshUser } : {}),
+        ...(f.sessions !== undefined ? { sessions: parseSessions(f.sessions) } : {}),
+        ...(f.screen !== undefined ? { screen: f.screen } : {}),
+        ...(f.shell !== undefined ? { shell: f.shell } : {}),
+        ...(f.limits !== undefined ? { limits: clampLimits({ ...stored.limits, ...f.limits }) } : {}),
+    };
+    if (!config.host) throw new Error("This computer has no address: run setup");
+    const name = f.name === undefined ? null : requiredName(f.name);
+    const description = f.description === undefined ? null : f.description.trim();
+    if (description !== null && description.length > MAX_DESCRIPTION) throw new Error("Description too long");
+    const emoji = f.emoji === undefined ? null : f.emoji.trim() || COMPUTER_EMOJI;
+    if (existingId) {
+        await updateEntry(userId, existingId, "computer", name, emoji, description, config);
+        return existingId;
+    }
+    await assertUnderCap(userId, "computer");
+    const fallback = config.host.split(".")[0].slice(0, MAX_NAME);
+    return insertEntry(userId, "computer", name ?? fallback, emoji ?? COMPUTER_EMOJI, description ?? "", config);
+}
+
 /** Replaces an MCP entry's stored tool allowlist — the discovery path's write. */
 export async function setMcpTools(userId: string, id: string, tools: McpTool[]): Promise<void> {
     const config = await readConfig(userId, id, "mcp");
@@ -736,6 +885,15 @@ export async function deleteEntry(userId: string, id: string): Promise<boolean> 
     if (lower === TOOLS_ID) throw new Error("Saturn's own tools cannot be deleted");
     const canon = canonId(id);
     if (!canon) throw new Error("Invalid id");
+    // A computer is told to wipe its sessions and switch itself off first, while
+    // its row and token still exist to reach it. Best effort and short: an
+    // offline machine must not make its entry undeletable (docs/computers.md has
+    // the manual uninstall). Any other kind reads "Not found" there, swallowed.
+    // Dynamic, because computer.ts imports this module. The race bounds a cold
+    // tailnet start too, which the call's own timeout does not cover.
+    const { daemonJson } = await import("@/lib/server/computer");
+    const disable = daemonJson(userId, canon, "POST", "/disable", {}, 5_000).catch(() => {});
+    await Promise.race([disable, new Promise((r) => setTimeout(r, 5_000).unref())]);
     const { rowCount } = await db.query(`delete from registry_entry where user_id = $1 and id = $2`, [userId, canon]);
     await deleteEntrySecrets(userId, canon);
     // unconditional rather than kind-checked: a deleted *variable* unsubscribes

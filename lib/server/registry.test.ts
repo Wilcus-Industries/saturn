@@ -6,6 +6,7 @@ import { db } from "@/lib/server/db";
 import type { DiscoveredTool, TokenSet } from "@/lib/server/mcp";
 import {
     buildUserCatalog,
+    computerRow,
     deleteEntry,
     type Entry,
     freshMcpToken,
@@ -16,6 +17,7 @@ import {
     mcpSecrets,
     mergeTools,
     parseTools,
+    saveComputer,
     saveEntry,
     saveMcpServer,
     saveVariable,
@@ -27,7 +29,14 @@ import {
     variableValue,
     writeMcpOauth,
 } from "@/lib/server/registry";
-import { canCallTool, MAX_MCP_TOOLS, type McpTool } from "@/lib/registry";
+import {
+    canCallTool,
+    DEFAULT_COMPUTER_LIMITS,
+    DEFAULT_COMPUTER_SESSION,
+    MAX_COMPUTER_LIMITS,
+    MAX_MCP_TOOLS,
+    type McpTool,
+} from "@/lib/registry";
 import { MEMORY_ID, TOOLS_ID } from "@/lib/server/saturn";
 import { get, has, Secret, set } from "@/lib/server/secrets";
 import { seedUser } from "@/lib/server/store";
@@ -575,5 +584,81 @@ describe("tenancy and the seeded rows", () => {
         // A renames Saturn's memory store; B's is its own row
         await saveEntry(a, "memory", MEMORY_ID, "A's memory", "", "");
         expect((await getUserRegistry(b)).find((r) => r.id === MEMORY_ID)!.name).toBe("Saturn");
+    });
+});
+
+describe("computers", () => {
+    const pair = (u: string) => saveComputer(u, null, { host: "pi.tail1.ts.net", port: 8443, sshUser: "pi" });
+
+    it("setup creates one row per host, with defaults and a catalog chip", async () => {
+        const u = await testUser();
+        const id = await pair(u);
+        // the same machine set up again is the same computer
+        expect(await saveComputer(u, null, { host: "pi.tail1.ts.net", port: 9443, sshUser: "pi" })).toBe(id);
+        const row = only(await getUserRegistry(u), "computer");
+        expect(row).toMatchObject({ id, name: "pi", emoji: "\u{1F5A5}️", has_token: false });
+        expect(row.computer).toEqual({
+            host: "pi.tail1.ts.net",
+            port: 9443,
+            sessions: [DEFAULT_COMPUTER_SESSION],
+            screen: true,
+            shell: true,
+            sshUser: "pi",
+            limits: DEFAULT_COMPUTER_LIMITS,
+        });
+        expect(buildUserCatalog([row]).get(`computer:${id}`)).toMatchObject({
+            category: "computer",
+            outputs: [{ id: "computer", kind: "value" }],
+        });
+    });
+
+    it("settings clamp limits and validate sessions", async () => {
+        const u = await testUser();
+        const id = await pair(u);
+        await saveComputer(u, id, {
+            name: "Box",
+            emoji: "",
+            description: "",
+            screen: false,
+            shell: false,
+            sessions: ["main", "work", "main"],
+            limits: { rounds: 0, turns: 1e9, taskMinutes: 7.6, outputKb: "x" },
+        });
+        const { config, name } = await computerRow(u, id);
+        expect(name).toBe("Box");
+        expect(config.sessions).toEqual(["main", "work"]);
+        expect(config).toMatchObject({ screen: false, shell: false, host: "pi.tail1.ts.net" });
+        expect(config.limits).toEqual({
+            ...DEFAULT_COMPUTER_LIMITS,
+            rounds: 1,
+            turns: MAX_COMPUTER_LIMITS.turns,
+            taskMinutes: 8,
+        });
+        for (const sessions of [[], ["Main"], ["a b"], Array.from({ length: 9 }, (_, i) => `s${i}`), "main"]) {
+            await expect(saveComputer(u, id, { sessions }), JSON.stringify(sessions)).rejects.toThrow("Sessions");
+        }
+        await expect(saveComputer(u, id, { limits: [1] })).rejects.toThrow("Invalid limits");
+        await expect(saveComputer(u, null, { name: "no host" })).rejects.toThrow("no address");
+    });
+
+    it("has_token follows the computer token, and delete sweeps it", async () => {
+        const u = await testUser();
+        const id = await pair(u);
+        await set(u, Secret.ComputerToken(id), "t".repeat(64), false);
+        expect(only(await getUserRegistry(u), "computer").has_token).toBe(true);
+        // the daemon is unreachable here (no tailnet key): delete still goes through
+        expect(await deleteEntry(u, id)).toBe(true);
+        expect(await get(u, Secret.ComputerToken(id))).toBeNull();
+        await expect(computerRow(u, id)).rejects.toThrow("Not found");
+    });
+
+    it("another user's computer is Not found", async () => {
+        const [a, b] = await Promise.all([testUser(), testUser()]);
+        const id = await pair(a);
+        await expect(computerRow(b, id)).rejects.toThrow("Not found");
+        await expect(saveComputer(b, id, { name: "mine" })).rejects.toThrow("Not found");
+        expect((await getUserRegistry(b)).some((r) => r.id === id)).toBe(false);
+        // a computer id is no other kind's id either
+        await expect(computerRow(a, await mcp(a))).rejects.toThrow("Not found");
     });
 });

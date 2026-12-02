@@ -7,7 +7,33 @@
 import { ALL_TOOLS } from "@/lib/agent";
 import { type CatalogEntry, type McpToolParam, valuePort } from "@/lib/workflow";
 
-type RegistryKind = "mcp" | "skill" | "memory" | "variable" | "saturn";
+type RegistryKind = "mcp" | "skill" | "memory" | "variable" | "saturn" | "computer";
+
+// A paired computer (kind 'computer', docs/computers.md). Everything here is
+// non-secret: the daemon's bearer token is a `secret` row and only ever shows
+// as has_token.
+export type ComputerLimits = {
+    rounds: number; // use_computer inner loop: rounds per task
+    turns: number; // model turns per round
+    taskMinutes: number; // wall clock per task
+    commandSeconds: number; // per run_command
+    outputKb: number; // captured run_command output
+};
+export const DEFAULT_COMPUTER_LIMITS: ComputerLimits = { rounds: 15, turns: 8, taskMinutes: 40, commandSeconds: 60, outputKb: 16 };
+// hard ceilings: registry.saveComputer clamps every stored limit into [1, max]
+export const MAX_COMPUTER_LIMITS: ComputerLimits = { rounds: 40, turns: 20, taskMinutes: 120, commandSeconds: 600, outputKb: 256 };
+export const DEFAULT_COMPUTER_SESSION = "main";
+export const MAX_COMPUTER_SESSIONS = 8;
+export const COMPUTER_SESSION_RE = /^[a-z0-9][a-z0-9-]{0,23}$/;
+export type ComputerConfig = {
+    host: string; // MagicDNS name, "<machine>.<tailnet>.ts.net"
+    port: number; // the `tailscale serve` HTTPS port
+    sessions: string[]; // named persistent sessions; always contains at least one
+    screen: boolean;
+    shell: boolean;
+    sshUser: string; // remembered for re-running setup; never a credential
+    limits: ComputerLimits;
+};
 export type McpTool = {
     name: string;
     access: "read" | "write";
@@ -37,6 +63,7 @@ export type RegistryEntryRow = {
     connected: boolean; // derived — oauth tokens themselves are never selected
     secret: boolean; // variable only — true = write-only, false = viewable/editable
     value: string; // plaintext for regular (non-secret) variables only; '' otherwise
+    computer?: ComputerConfig; // kind 'computer' only
 };
 
 export const MAX_MCP_TOOLS = 40;
@@ -140,6 +167,21 @@ function toServerEntry(row: RegistryEntryRow): CatalogEntry {
     };
 }
 
+// computer grant chip (key "computer:<uuid>"): a single "computer" value
+// output. Docked on an agent's "tools" port it grants that agent one tool,
+// use_computer (lib/agent.ts USE_COMPUTER), bound to this computer.
+function toComputerEntry(row: RegistryEntryRow): CatalogEntry {
+    return {
+        key: userNodeKey(row.kind, row.id),
+        label: row.name,
+        category: "computer",
+        inputs: [],
+        outputs: [valuePort("computer")],
+        emoji: row.emoji || "\u{1F5A5}\uFE0F",
+        description: row.description,
+    };
+}
+
 // secret variable value box: a read-only literal-shaped node showing only the
 // variable's name. Its single value output evaluates to the {{var:<uuid>}}
 // sentinel — never the secret itself (see VARIABLE_PREFIX above).
@@ -184,5 +226,7 @@ export const buildUserCatalog = (rows: RegistryEntryRow[]): CatalogEntry[] =>
                   ? toMemoryEntry(row)
                   : row.kind === "variable"
                     ? toVariableEntry(row)
-                    : toServerEntry(row),
+                    : row.kind === "computer"
+                      ? toComputerEntry(row)
+                      : toServerEntry(row),
         );

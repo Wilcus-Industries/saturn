@@ -22,7 +22,8 @@ export type NodeCategory =
     | "variable"
     | "saturn"
     | "model"
-    | "integration";
+    | "integration"
+    | "computer";
 
 // one tool argument, derived from the MCP tool's inputSchema at discovery
 // (lib/mcp.ts deriveParams) and stored on the registry's McpTool entries.
@@ -195,7 +196,8 @@ export function missingEntry(type: string): CatalogEntry {
         prefix === "memory" ||
         prefix === "session" ||
         prefix === "variable" ||
-        prefix === "integration"
+        prefix === "integration" ||
+        prefix === "computer"
             ? prefix
             : "logic";
     return { key: type, category, label: "(deleted)", inputs: [], outputs: [], missing: true };
@@ -291,6 +293,13 @@ export const CATEGORY_STYLES = {
         text: "text-orange-600 dark:text-orange-400",
         edge: "#f97316",
     },
+    computer: {
+        borderL: "border-l-lime-500",
+        border: "border-lime-500/60",
+        headerBg: "bg-lime-500/10",
+        text: "text-lime-600 dark:text-lime-400",
+        edge: "#84cc16",
+    },
 } as const satisfies Record<NodeCategory, CategoryStyle>;
 
 // gray styling for "(deleted)" placeholder nodes (missingEntry). A dedicated
@@ -344,7 +353,8 @@ function findPort(
     return entry[dir].find((p) => p.id === ref.portId) ?? null;
 }
 
-// grant-chip nodes: an mcp server node ("tool"), a skill node ("skill"), a
+// grant-chip nodes: an mcp server node or a computer node ("tool" — a computer
+// grants use_computer through the same tools port), a skill node ("skill"), a
 // memory store node ("memory") or a chat node ("session"), whose value
 // output feeds only an agent's matching accepts port. Exported so the
 // designer's invalid-drop feedback can name the mismatch (chip into ordinary
@@ -354,6 +364,7 @@ export function chipKind(
 ): "tool" | "skill" | "memory" | "session" | null {
     if (!entry || entry.missing) return null;
     if (entry.category === "mcp" && typeof entry.toolName === "string") return "tool";
+    if (entry.category === "computer") return "tool";
     if (entry.category === "skill") return "skill";
     if (entry.category === "memory") return "memory";
     if (entry.category === "session") return "session";

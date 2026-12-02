@@ -25,6 +25,15 @@ export function chatComplete(cred: ModelCred, req: ChatRequest): Promise<ChatRes
     return Promise.reject(unknownProvider(cred.provider));
 }
 
+/** Whether the credential's model reads images: every Anthropic model does; an
+ *  OpenRouter one as its catalogue row says. null = unknown (the list could not
+ *  be read, or does not name the model) — the caller lets the call decide. */
+export async function readsImages(cred: ModelCred): Promise<boolean | null> {
+    if (cred.provider.id === ANTHROPIC.id) return true;
+    const list = await openrouter.listModels().catch(() => null);
+    return list?.find((m) => m.id === cred.model)?.inputImage ?? null;
+}
+
 /** One streamed Saturn Agent turn. A user abort resolves `{ toolCalls: [] }`
  *  on both providers. */
 export async function streamChat(

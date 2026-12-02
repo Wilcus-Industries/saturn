@@ -40,7 +40,7 @@ describe("the model catalogue", () => {
             {
                 id: "zeta/one",
                 name: "Zeta",
-                architecture: { output_modalities: ["text", "video"] },
+                architecture: { output_modalities: ["text", "video"], input_modalities: ["text", "image"] },
                 supported_parameters: ["reasoning", "tools"],
             },
             // no name → falls back to the id; no architecture → no modalities
@@ -48,9 +48,9 @@ describe("the model catalogue", () => {
         ];
         const models = parseModels({ data: rows });
         expect(models).toEqual([
-            { id: "alpha/two", name: "alpha/two", outputModalities: [], supportsReasoning: false },
+            { id: "alpha/two", name: "alpha/two", outputModalities: [], supportsReasoning: false, inputImage: false },
             // "video" is not a modality the designer can render
-            { id: "zeta/one", name: "Zeta", outputModalities: ["text"], supportsReasoning: true },
+            { id: "zeta/one", name: "Zeta", outputModalities: ["text"], supportsReasoning: true, inputImage: true },
         ]);
 
         // the cap counts usable rows, not raw ones: 3 junk rows above + 1005 good
@@ -363,6 +363,37 @@ describe("over the wire", { timeout: 30_000 }, () => {
                 { role: "assistant", content: "done" },
             ],
         });
+    });
+
+    it("chatComplete sends a user image as text + image_url parts, and only there", async () => {
+        let body: { messages?: unknown[] } = {};
+        server = await peer(async (req, res) => {
+            body = await readBody(req);
+            res.writeHead(200, { "content-type": "application/json" }).end('{"choices":[{"message":{"content":"ok"}}]}');
+        });
+        const url = "data:image/jpeg;base64,AAAA";
+        await chatComplete("k", {
+            model: MODEL,
+            system: "s",
+            messages: [
+                { role: "user", content: "task" },
+                { role: "user", content: "Current screen", image: url },
+            ],
+            tools: [],
+            outputImage: false,
+            reasoning: null,
+        });
+        expect(body.messages).toEqual([
+            { role: "system", content: "s" },
+            { role: "user", content: "task" },
+            {
+                role: "user",
+                content: [
+                    { type: "text", text: "Current screen" },
+                    { type: "image_url", image_url: { url } },
+                ],
+            },
+        ]);
     });
 
     it("chatComplete names the provider on a 401", async () => {

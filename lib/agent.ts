@@ -29,6 +29,10 @@ export const ANTHROPIC_MODEL_PREFIX = "anthropic:";
 // skips one that is), so the sentinel can't collide.
 export const ALL_TOOLS = "*";
 
+// the one tool a computer chip grants an agent (docs/computers.md). It runs a
+// screenshot-and-act loop on the server against the user's paired computer.
+export const USE_COMPUTER = "use_computer";
+
 // per-node tool selection: a server node's config.exclude holds a JSON
 // array (as a string — graph config values are strings) of tool names to
 // withhold. Caps mirror lib/registry.ts's MAX_MCP_TOOLS / tool-name length

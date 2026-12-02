@@ -160,6 +160,7 @@ export async function listModels(apiKey: string): Promise<Model[]> {
         id: ANTHROPIC_MODEL_PREFIX + m.id,
         name: m.name,
         outputModalities: ["text"],
+        inputImage: true,
         supportsReasoning: m.efforts.length > 0 || m.adaptive || m.budgeted,
     }));
 }
@@ -219,7 +220,7 @@ export function reasoningParams(
 /** One turn, provider-neutral: both entry points normalize into this, and
  *  `toMessages` is the only place the Anthropic shape is built. */
 type Turn =
-    | { role: "user"; text: string }
+    | { role: "user"; text: string; image?: string }
     | { role: "assistant"; text: string; calls: { id: string; name: string; input: Record<string, unknown> }[]; native?: unknown }
     | { role: "tool"; id: string; content: string };
 
@@ -283,12 +284,23 @@ function toMessages(turns: Turn[], replay: boolean): { messages: Anthropic.Messa
         } else if (t.role === "tool") {
             if (!issued.has(t.id)) continue;
             push("user", [{ type: "tool_result", tool_use_id: t.id, content: t.content }]);
-        } else if (t.text.trim()) {
-            push("user", [{ type: "text", text: t.text }]);
+        } else {
+            push("user", [
+                ...(t.text.trim() ? [{ type: "text" as const, text: t.text }] : []),
+                ...(t.image ? [imageBlock(t.image)] : []),
+            ]);
         }
     }
     if (!messages.length) throw new Error("model call failed: there is no user message to send");
     return { messages, replayed };
+}
+
+/** A `data:image/jpeg;base64,…` URL (computerLoop's screenshot, the only
+ *  setter) as a base64 image block. Anything else is refused, never guessed. */
+function imageBlock(url: string): Anthropic.ImageBlockParam {
+    const m = /^data:image\/jpeg;base64,([A-Za-z0-9+/]+=*)$/.exec(url);
+    if (!m) throw new Error("model call failed: unsupported image");
+    return { type: "image", source: { type: "base64", media_type: "image/jpeg", data: m[1] } };
 }
 
 const toTool = (d: WireToolDef): Anthropic.Tool => ({
@@ -475,7 +487,7 @@ export async function chatComplete(apiKey: string, req: ChatRequest): Promise<Ch
             };
         }
         if (m.role === "tool") return { role: "tool", id: m.toolCallId, content: m.content };
-        return { role: "user", text: m.content };
+        return { role: "user", text: m.content, ...(m.image ? { image: m.image } : {}) };
     });
 
     const msg = await send({

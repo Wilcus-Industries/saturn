@@ -1,0 +1,44 @@
+{
+  "console": [
+    {
+      "kind": "info",
+      "text": "▶ run started"
+    },
+    {
+      "kind": "info",
+      "text": "agent: calling stub/model…"
+    },
+    {
+      "kind": "info",
+      "text": "agent: → use_computer…"
+    },
+    {
+      "kind": "info",
+      "text": "agent: use_computer → mcp:cccccccc-cccc-4ccc-8ccc-cccccccccccc/use_computer(7#bb9236a4)"
+    },
+    {
+      "kind": "info",
+      "text": "agent: calling stub/model…"
+    },
+    {
+      "kind": "info",
+      "text": "agent → agent[user:17,assistant:0,tool:65](103#b183d4ee)"
+    },
+    {
+      "kind": "info",
+      "text": "run finished (1 steps)"
+    }
+  ],
+  "values": [
+    [
+      "q",
+      "out",
+      "TOOL use_computer"
+    ],
+    [
+      "a",
+      "result",
+      "agent[user:17,assistant:0,tool:65](103#b183d4ee)"
+    ]
+  ]
+}

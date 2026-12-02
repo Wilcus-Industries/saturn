@@ -39,6 +39,7 @@ const CATEGORY_HEADING: Partial<Record<NodeCategory, string>> = {
     skill: "Skills",
     memory: "Memory",
     session: "Chats",
+    computer: "Computers",
 };
 const BLOCKS_CATEGORIES: NodeCategory[] = ["events", "logic", "data"];
 const AGENTS_CATEGORIES: NodeCategory[] = [
@@ -47,12 +48,14 @@ const AGENTS_CATEGORIES: NodeCategory[] = [
     "skill",
     "memory",
     "session",
+    "computer",
 ];
 
 // where a section's entries come from when it has none — chats are made by
 // talking to Saturn, everything else is a settings row
 const EMPTY_HINT: Partial<Record<NodeCategory, string>> = {
     session: "None yet — start a chat with Saturn Agent",
+    computer: "None yet — add one in Computers",
 };
 
 type CategorySection = { category: NodeCategory; heading: string; entries: CatalogEntry[] };

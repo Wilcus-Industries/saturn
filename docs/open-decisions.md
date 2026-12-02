@@ -1215,6 +1215,12 @@ replicas. That is an invariant, not an accident; the port leans on it:
   MCP token-refresh single-flight (`registry.ts`), the webhook rate windows
   (`inbound.ts`), the model-list caches, and (since §4.13)
   the per-key Anthropic model-list cache (`anthropic.ts`);
+- (since §4.16) each user's running `tailscaled` child and its peer cache
+  (`globalThis.__saturnTailnets`, `tailnet.ts`), the one-setup-per-user set
+  (`globalThis.__saturnComputerSetups`, `computer.ts`) and the per-session
+  `use_computer` lock (`globalThis.__saturnComputerBusy`, `computerLoop.ts`,
+  read by `computer_status` too). A second process would start a second
+  tailscaled per user and could run two tasks on one session;
 - the four background loops: a second process would open a second Discord Gateway
   socket per bot and a second Telegram consumer per token (409s, stolen updates).
   The cron claim is a database `UPDATE`, so cron alone would survive two
@@ -1362,6 +1368,17 @@ test. No environment variable, setting or request sets it. The over-the-wire
 tests of `openrouter.ts`, which used to borrow Claude Code's loopback URL, now
 stub `fetch` to carry OpenRouter's own URL to a local peer.
 
+**Amended 2026-12-02 (§4.16).** The ban above covers **the Saturn server**: it
+has no shell tool, no file access and no private-network egress, for any
+account, and nothing above comes back. What changed is that a user may drive a
+**computer they paired** on their own tailnet. A `use_computer` task can click,
+type and (with the shell toggle on) run commands on that machine, as its
+unprivileged `saturn` user. It reaches the machine only through that user's own
+`tailscaled`, pinned to a peer of that user's tailnet; `http.assertPublicUrl`
+is untouched and still refuses every private address for every other fetch.
+Saturn Agent's chat still has no shell: `run_command` exists only as an action
+inside the computer loop, sent to the daemon, never as a Saturn tool.
+
 ### 4.13 The Anthropic API is a second model provider (2026-12-01)
 
 **Decided 2026-12-01.** A user can connect the Anthropic API
@@ -1505,3 +1522,106 @@ wires them from something that is not docked — so a new graph can wire neither
 from an upstream value any more; only `prompt`. The tool-picker and
 system-prompt popovers are gone; the pod holds both. One open pod at a time,
 and the square never changes size: the pod floats over the canvas.
+
+### 4.16 Computers (2026-12-02)
+
+**Decided 2026-12-02.** A user can pair a Linux machine on their own tailnet
+and let an `agent` node drive it. The working detail is `docs/computers.md`.
+The `computers` branch built this on the Tauri app; its base predates the web
+port, so nothing ported directly and the feature was rebuilt for the
+multi-user server, keeping the branch's behaviour where the decisions below
+allow it.
+
+The decisions:
+
+1. **The server runs every workflow.** A computer is only a remote target. No
+   workflow is assigned to it, no `computer_id` exists, nothing syncs, and no
+   secret is pushed to it.
+2. **Computers only.** The branch's vault, cards, human handoff, pings and
+   runs-on picker are out of scope.
+3. **§4.12 is amended, not reversed**: the no-shell, no-file, no-private-network
+   ban covers the Saturn server. A user may drive a computer they paired.
+4. **Each user brings their own tailnet**: a Tailscale auth key pasted on the
+   Computers page, write-only, sealed as the `tailnet-key` secret.
+5. **One userspace `tailscaled` per user** on the server: lazy start, stopped
+   after 10 idle minutes, `--state=mem:`, an ephemeral node. That user's
+   machines are reached only through that process's local proxy. Missing
+   `tailscale`, `tailscaled` or `ssh` binaries give a "not available on this
+   server" notice.
+6. **Setup is one ssh session.** The user picks a machine from their tailnet's
+   list and types an ssh login and password once. The password is never
+   stored; it reaches ssh through an askpass helper and sudo on stdin. Blank
+   means Tailscale SSH. ssh is not used after setup.
+7. **The daemon is one stdlib-only Python 3 file**, Linux only, a dumb
+   executor. It listens on `127.0.0.1` behind `tailscale serve` HTTPS and
+   checks a bearer token that the server mints at setup and seals as
+   `computer-token:<id>`.
+8. **The model loop runs on the server.** No model key or secret leaves it.
+9. **One new guarded connection site** for daemon calls (`computer.ts`'s
+   private `connect`): only that user's own `*.ts.net` peer, through that
+   user's proxy. `http.assertPublicUrl` is untouched.
+10. **A new registry kind, `computer`.** Its chip docks on the agent node's
+    `tools` port and grants one tool, `use_computer(task, session)`. There is no
+    plain computer node and no Saturn Agent chat builtin.
+11. **`use_computer` runs an inner screenshot-and-act loop** on the caller's own
+    model and returns only the final text. A model known not to read images
+    fails with a clear error while the screen is on.
+12. **Capabilities are per computer**: `screen` and `shell`, both on by
+    default. Shell exists only as a `run_command` action inside the inner loop,
+    with an output cap, a timeout and the daemon's non-root user.
+13. **Named persistent sessions** per computer, default `main`, one task at a
+    time per session.
+14. **UI**: a Computers tab (the tailnet key, the Add-computer picker, a
+    streaming setup console) and a per-computer page (toggles, sessions,
+    limits, a live screen preview while open, reset, delete).
+15. **Delete is best effort on the box**: one authenticated `/disable` call
+    tells the daemon to wipe its sessions and switch itself off, then the row
+    and token are removed whether or not it answered.
+16. **Reset is a daemon call** (wipe every session's browser profile, stop the
+    displays), never ssh. Re-running setup over ssh is the only way to upgrade
+    the daemon or mint a new token.
+17. **Loop and shell limits are per-computer settings.** Defaults: 15 rounds of
+    8 model turns, 40 minutes per task, 60 seconds per command, 16 KB of
+    captured output. The server clamps each to a hard maximum (40, 20, 120
+    minutes, 600 seconds, 256 KB), and the daemon clamps the command limits
+    again.
+18. **Process**: the grilling session served as the EGM brainstorm. The plan
+    scheduled `egm-draft` and `egm-review` before any code; both were skipped
+    on the user's word, because those skills cannot be started by the agent.
+19. **The build** ran as one dynamic workflow, every agent on Opus, split by
+    seam, with the merge verified in the main session.
+
+What it changed elsewhere: `AgentMessage`'s `user` arm gained an optional
+`image` (a JPEG data URL) that both model clients encode, while `content`
+stayed a string so no golden fixture moved; `Model` gained `inputImage`;
+`ToolFn` gained the calling agent's model slug; `chipKind` returns `"tool"` for
+a computer chip, so `canConnect`, the validator and `designer/dock.ts` needed
+no new rule. No schema change: the row's fields are in `config`, and the key
+and tokens are `secret` rows. One golden case (`computer-agent-grant`, 47 → 48)
+and two validator cases (30 → 32) were hand-written.
+
+Risks carried:
+
+- **The Tailscale proxy is not a sandbox.** It also dials loopback and metadata
+  addresses. The peer-list check plus the `100.64.0.0/10` pin in
+  `computer.checkTarget`, applied to every daemon call and to the setup ssh, is
+  the real guard.
+- **Screen content can prompt-inject the model into `run_command`** on the
+  user's own computer. The system prompt calls screen text untrusted, but the
+  shell toggle is the control, and the docs say so.
+- **An offline computer keeps a dead daemon after delete.** Its token exists
+  nowhere, so nothing can call it; `docs/computers.md` has the manual uninstall
+  commands.
+- **A SIGKILL of the server orphans `tailscaled`.** The first `ensure` in a new
+  process wipes the stale socket directories but cannot kill the old children
+  (`// ponytail:` in `tailnet.ts`). Recording pids is the upgrade.
+- **Auth keys must be reusable, and should be ephemeral.** Each tailnet start
+  joins again with the same key, and an ephemeral node is forgotten once it
+  stops. Tailscale keys expire within 90 days; after that the user must paste a
+  new one.
+- **Unverified until run on Linux**: that `tailscale up
+  --auth-key=file:/dev/stdin` reads the key from stdin; that a non-root
+  `tailscaled` starts with `--tun=userspace-networking --state=mem:`; and that
+  a `100.x` dial through the proxy stays inside that user's netstack. The
+  development Mac has no `tailscale` or `tailscaled`, so no end-to-end run has
+  happened yet.

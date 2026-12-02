@@ -1,4 +1,4 @@
-import { Database, DiagramProject, Gear, Robot } from "./icons";
+import { Database, Desktop, DiagramProject, Gear, Robot } from "./icons";
 
 // the top bar's destinations. Slash-less, as Next serves them — a trailing
 // slash would cost a 308 hop on every click.
@@ -8,6 +8,7 @@ export const NAV = [
     { label: "Agent", href: "/dashboard/agent", icon: Robot },
     { label: "Workflows", href: "/dashboard/workflows", icon: DiagramProject },
     { label: "Memory", href: "/dashboard/memory", icon: Database },
+    { label: "Computers", href: "/dashboard/computers", icon: Desktop },
     { label: "Settings", href: "/dashboard/settings", icon: Gear },
 ];
 

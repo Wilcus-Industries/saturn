@@ -13,6 +13,7 @@ const byKey: Record<string, CatalogEntry> = {
     ...CATALOG_BY_KEY,
     "mcp:a:*": { key: "mcp:a:*", category: "mcp", label: "a", toolName: "*", inputs: [], outputs: [valuePort("tool")] },
     "memory:m": { key: "memory:m", category: "memory", label: "m", inputs: [], outputs: [valuePort("memory")] },
+    "computer:c": { key: "computer:c", category: "computer", label: "c", inputs: [], outputs: [valuePort("computer")] },
 };
 const n = (id: string, type: string): WorkflowNode => ({ id, type, x: 0, y: 0, config: {} });
 const e = (id: string, from: string, fromPort: string, to: string, toPort: string): WorkflowEdge => ({
@@ -29,6 +30,7 @@ describe("dock", () => {
         expect(dockPortFor(agent, byKey.model)).toBe("model");
         expect(dockPortFor(agent, byKey["mcp:a:*"])).toBe("tools");
         expect(dockPortFor(agent, byKey["memory:m"])).toBe("memory");
+        expect(dockPortFor(agent, byKey["computer:c"])).toBe("tools");
         expect(dockPortFor(agent, byKey.string)).toBeNull();
         expect(dockPortFor(byKey.print, byKey.model)).toBeNull();
     });
@@ -82,6 +84,20 @@ describe("dock", () => {
         expect(ids(r.graph)).toEqual(["A", "mem2"]);
         expect(r.graph.edges).toHaveLength(1);
         expect(r.graph.edges[0].to.portId).toBe("memory");
+    });
+
+    it("docks a computer chip into tools beside an MCP chip", () => {
+        const g: WorkflowGraph = {
+            nodes: [n("A", "agent"), n("t", "mcp:a:*")],
+            edges: [e("1", "t", "tool", "A", "tools")],
+        };
+        const r = dock(g, byKey, "A", n("c", "computer:c"))!;
+        expect(r.replaced).toBe(false);
+        expect(r.graph.edges.map((x) => [x.from.nodeId, x.to.portId])).toEqual([
+            ["t", "tools"],
+            ["c", "tools"],
+        ]);
+        expect([...dockIndex(r.graph, byKey).hidden].sort()).toEqual(["c", "t"]);
     });
 
     it("undocks: last edge deletes, looseAt keeps, shared stays", () => {

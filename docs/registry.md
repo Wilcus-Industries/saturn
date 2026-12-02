@@ -1,8 +1,8 @@
-# User registry: MCP servers, skills, memory stores, variables, Saturn's own tools
+# User registry: MCP servers, skills, memory stores, variables, Saturn's own tools, computers
 
 > Part of the Saturn docs set indexed in `CLAUDE.md`. How each becomes a node is in `docs/nodes.md`; the canvas is `docs/designer.md`.
 
-The registry is each user's own node types. One table, five kinds, three UI
+The registry is each user's own node types. One table, six kinds, four UI
 surfaces:
 
 | kind | managed at | becomes |
@@ -12,6 +12,7 @@ surfaces:
 | `memory` | `/dashboard/memory` | a fuchsia grant chip, `memory:<uuid>` |
 | `variable` | the **designer toolbox** | a value box, `variable:<uuid>` |
 | `saturn` | `/dashboard/settings` | **nothing** — see below |
+| `computer` | `/dashboard/computers` | a lime grant chip, `computer:<uuid>` — see below |
 
 `registry_entry` is `(user_id, id, kind, name, emoji, description, config,
 created_at, updated_at)` with primary key **`(user_id, id)`**. Kind-specific
@@ -88,8 +89,11 @@ The row holds tools and nothing else.
 
 `auth_token`, the OAuth token set, and a secret variable's value live in the
 `secret` table (`lib/server/secrets.ts`), keyed `(user_id, account)` with the
-accounts `mcp-token:<uuid>`, `mcp-oauth:<uuid>` and `variable:<uuid>`. The
-user-level secrets are `openrouter-key`, `anthropic-key` and `github-pat`. Each value is sealed
+accounts `mcp-token:<uuid>`, `mcp-oauth:<uuid>`, `variable:<uuid>` and
+`computer-token:<uuid>` (a computer daemon's bearer token, minted by the server
+at setup and never shown to anyone). The user-level secrets are
+`openrouter-key`, `anthropic-key`, `github-pat` and `tailnet-key` (the user's
+Tailscale auth key, which `deleteEntrySecrets` must never sweep). Each value is sealed
 with AES-256-GCM under `SATURN_SECRET_KEY` (a fresh nonce per write, the user id
 and account bound in as additional data, so a ciphertext copied onto another row
 fails to open). The account names and the layout are a stored-data format:
@@ -110,7 +114,8 @@ Two rules the rest of the app depends on:
    opaque 401.)
 2. **Nothing outlives its owner.** `registry.deleteEntry` calls
    `secrets.deleteEntrySecrets`, so deleting an MCP server takes its token, its
-   OAuth set and (for a variable) its value with it. Deleting the user cascades
+   OAuth set, (for a variable) its value and (for a computer) its daemon token
+   with it. Deleting the user cascades
    everything. An orphaned secret is a real leak — the row that gave it meaning
    is gone, so nothing will ever clean it up.
 
@@ -305,6 +310,41 @@ clicking a `variable:<uuid>` box on the canvas. `variableModal.tsx` is hosted by
 Every variable mutation calls `subscriptionsChanged()` after the secret write — a
 variable-held bot token edit must reconnect the transports within ~2s, not in a
 minute.
+
+## Computers
+
+A paired Linux machine on the user's own tailnet (`docs/computers.md`). The
+setup job creates the row; there is no "new computer" form. Its `config` holds
+the non-secret half, typed `ComputerConfig` in `lib/registry.ts`:
+
+| field | is |
+|---|---|
+| `host` | the MagicDNS name, `<machine>.<tailnet>.ts.net` |
+| `port` | the `tailscale serve` HTTPS port setup used |
+| `sessions` | 1 to `MAX_COMPUTER_SESSIONS` (8) names matching `COMPUTER_SESSION_RE`, `main` by default |
+| `screen`, `shell` | the two capabilities, both on by default |
+| `sshUser` | the login setup used, remembered to prefill a re-run; never a credential |
+| `limits` | `rounds`, `turns`, `taskMinutes`, `commandSeconds`, `outputKb` |
+
+`registry.saveComputer` is the one write. Setup calls it with the address half;
+the computer's page (`save_computer`) sends the rest. A field left out keeps its
+stored value, and a save with no `id` for a host that already has a row updates
+that row, so setting one machine up twice makes one computer.
+`registry.clampLimits` holds each limit in `[1, MAX_COMPUTER_LIMITS]`, on every
+save and every read, so the ceilings hold however the row was written.
+`registry.parseSessions` is a trust boundary: every name it lets through
+reaches the daemon.
+
+`getUserRegistry` projects the config as `computer` and `has_token` from
+`computer-token:<id>`; the token itself never leaves the server.
+`registry.computerRow` is the daemon client's read: name and config, with
+`user_id`, "Not found" for any other user's id. `registry.deleteEntry` calls the
+daemon's `/disable` first, best effort and bounded to 5 seconds, then deletes
+the row and its secrets either way.
+
+`buildUserCatalog` emits one `computer:<uuid>` chip per row (`toComputerEntry`):
+category `computer`, no inputs, one `computer` value output, the row's emoji or
+🖥️. Its meaning is in `docs/nodes.md`.
 
 ## Cache coherence
 

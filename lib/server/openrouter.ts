@@ -53,9 +53,11 @@ export type ToolCall = { id: string; entryId: string; toolName: string; argument
 
 /** The agent-loop transcript. Distinct from the wire form: it holds
  *  registry-side tool refs, and `chatComplete` re-encodes them to wire names on
- *  every call. */
+ *  every call. `image` (a `data:image/jpeg;base64,…` URL) is only ever set on
+ *  computerLoop's ephemeral screenshot turn; `content` stays a string so the
+ *  frozen agent transcripts never change shape. */
 export type AgentMessage =
-    | { role: "user"; content: string }
+    | { role: "user"; content: string; image?: string }
     | { role: "assistant"; content: string; toolCalls: ToolCall[]; native?: unknown }
     | { role: "tool"; toolCallId: string; content: string };
 
@@ -78,6 +80,13 @@ export type WireMessage =
     | { role: "user"; content: string }
     | { role: "assistant"; content: string; tool_calls?: WireToolCall[]; native?: unknown }
     | { role: "tool"; tool_call_id: string; content: string };
+
+/** `chatComplete`'s own wire form: a user message with an image goes out as
+ *  text + image_url parts. Kept off `WireMessage`, whose callers never send one. */
+type WireImageMessage = {
+    role: "user";
+    content: ({ type: "text"; text: string } | { type: "image_url"; image_url: { url: string } })[];
+};
 
 export type WireToolDef = {
     type: "function";
@@ -161,7 +170,7 @@ export function buildToolDefs(specs: ToolSpec[]): ToolDefs {
 /** The request body. Absent options are omitted keys, never `null`. */
 function requestBody(
     model: string,
-    messages: WireMessage[],
+    messages: (WireMessage | WireImageMessage)[],
     stream: boolean,
     tools: WireToolDef[],
     modalities: boolean,
@@ -239,7 +248,7 @@ export type ChatResult = {
 export async function chatComplete(apiKey: string, req: ChatRequest): Promise<ChatResult> {
     const { defs, byWireName, wireNameOf } = buildToolDefs(req.tools);
 
-    const wire: WireMessage[] = [{ role: "system", content: req.system }];
+    const wire: (WireMessage | WireImageMessage)[] = [{ role: "system", content: req.system }];
     for (const m of req.messages) {
         if (m.role === "assistant") {
             wire.push({
@@ -258,6 +267,12 @@ export async function chatComplete(apiKey: string, req: ChatRequest): Promise<Ch
             });
         } else if (m.role === "tool") {
             wire.push({ role: "tool", tool_call_id: m.toolCallId, content: m.content });
+        } else if (m.image) {
+            const content: WireImageMessage["content"] = [
+                { type: "text", text: m.content },
+                { type: "image_url", image_url: { url: m.image } },
+            ];
+            wire.push({ role: "user", content });
         } else {
             wire.push({ role: "user", content: m.content });
         }
@@ -483,8 +498,16 @@ export async function streamChat(
 /** One row of the designer's model picker. `outputModalities` is
  *  `architecture.output_modalities` filtered to the two values the designer
  *  understands (it drives the agent node's output select); `supportsReasoning`
- *  comes off `supported_parameters` and drives the reasoning select. */
-export type Model = { id: string; name: string; outputModalities: string[]; supportsReasoning: boolean };
+ *  comes off `supported_parameters` and drives the reasoning select;
+ *  `inputImage` comes off `architecture.input_modalities` and gates a
+ *  computer's screen (computerLoop). */
+export type Model = {
+    id: string;
+    name: string;
+    outputModalities: string[];
+    supportsReasoning: boolean;
+    inputImage: boolean;
+};
 
 const MODELS_URL = "https://openrouter.ai/api/v1/models";
 const MODELS_TTL_MS = 3_600_000;
@@ -546,6 +569,7 @@ export function parseModels(body: unknown): Model[] {
                 const m = asRecord(raw)!;
                 const id = m.id as string;
                 const mods = asRecord(m.architecture)?.output_modalities;
+                const ins = asRecord(m.architecture)?.input_modalities;
                 const params = m.supported_parameters;
                 return {
                     id,
@@ -554,6 +578,7 @@ export function parseModels(body: unknown): Model[] {
                         ? mods.filter((x): x is string => x === "text" || x === "image")
                         : [],
                     supportsReasoning: Array.isArray(params) && params.includes("reasoning"),
+                    inputImage: Array.isArray(ins) && ins.includes("image"),
                 };
             })
             // lowercase order keeps "Claude" next to "claude" instead of sorting

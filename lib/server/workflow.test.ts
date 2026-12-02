@@ -63,13 +63,14 @@ describe("isWorkflowGraph", () => {
 type Case = { name: string; graph: unknown; entries?: CatalogEntry[]; githubLinked?: boolean; expected: unknown };
 
 describe("validateGraphStrict", () => {
-    // The 30 cases in fixtures/validation.json were captured from the live
-    // TypeScript validateGraphStrict before it was deleted, so this is the only
-    // thing standing between the port and a silent behaviour change. The whole
+    // The first 30 cases in fixtures/validation.json were captured from the
+    // live TypeScript validateGraphStrict before it was deleted, so this is the
+    // only thing standing between the port and a silent behaviour change; the
+    // two computer-chip cases after them are hand-written. The whole
     // Validation is compared — flat arrays, issue order, and each issue's
     // node/edge ref (an absent ref must be absent, not `undefined`).
     const cases: Case[] = JSON.parse(readFileSync("fixtures/validation.json", "utf8"));
-    it("still has all 30 oracle cases", () => expect(cases).toHaveLength(30));
+    it("still has all 30 oracle cases plus 2 computer cases", () => expect(cases).toHaveLength(32));
 
     it.each(cases.map((c) => [c.name, c] as const))("golden: %s", (_, c) => {
         // byKey exactly as the designer builds it: the static catalog with the

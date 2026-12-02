@@ -127,11 +127,17 @@ export const isMemoryChipEntry = (entry: CatalogEntry): boolean =>
 export const isSessionChipEntry = (entry: CatalogEntry): boolean =>
     entry.category === "session" && !entry.missing;
 
+// computer chips (key "computer:<uuid>") — a paired computer granting an agent
+// use_computer. Same 48px square, wearing the row's emoji
+export const isComputerChipEntry = (entry: CatalogEntry): boolean =>
+    entry.category === "computer" && !entry.missing;
+
 export const isChipEntry = (entry: CatalogEntry): boolean =>
     isMcpChipEntry(entry) ||
     isSkillChipEntry(entry) ||
     isMemoryChipEntry(entry) ||
-    isSessionChipEntry(entry);
+    isSessionChipEntry(entry) ||
+    isComputerChipEntry(entry);
 
 export const chipSize = (entry: CatalogEntry): number =>
     isMcpChipEntry(entry) ? MCP_CHIP : isMemoryChipEntry(entry) ? MEMORY_CHIP : SKILL_CHIP;

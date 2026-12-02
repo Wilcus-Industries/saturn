@@ -25,8 +25,8 @@ node type.
 
 ### Categories and shapes
 
-Eleven categories (`events`, `logic`, `data`, `mcp`, `skill`, `memory`,
-`session`, `variable`, `saturn`, `model`, `integration`), each with a fixed
+Twelve categories (`events`, `logic`, `data`, `mcp`, `skill`, `memory`,
+`session`, `variable`, `saturn`, `model`, `integration`, `computer`), each with a fixed
 Tailwind hue in `CATEGORY_STYLES`.
 
 Five shapes are not rectangles:
@@ -35,7 +35,7 @@ Five shapes are not rectangles:
 |---|---|---|
 | circle | `events` nodes whose only port is the flow `out` (`schedule`, `run`, legacy `start`), `model` | `isEventEntry`, `isModelEntry` |
 | bare value box | `string`, `number`, variable chips | `isLiteralEntry` |
-| rounded square | grant chips — mcp (60px, favicon), skill/memory/chat (48px, emoji); no port marker, they only dock | `isChipEntry`, `chipSize` |
+| rounded square | grant chips — mcp (60px, favicon), skill/memory/chat/computer (48px, emoji); no port marker, they only dock | `isChipEntry`, `chipSize` |
 | rounded square | `if` | `isIfEntry` |
 | square | `agent` (84px) — holds its docked model and chips | `isAgentEntry`, `AGENT_S` |
 
@@ -73,7 +73,8 @@ failing.
   the drop;
 - **`accepts` ports take only grant chips of that kind** (`"tool"`, `"skill"`,
   `"memory"`, `"session"`), and a chip output connects nowhere else. Gated in both directions,
-  so a chip cannot feed an ordinary value input.
+  so a chip cannot feed an ordinary value input. A computer chip is a `"tool"`
+  chip: it docks into `tools` beside the MCP chips.
 
 `chipKind(entry)` is the shared derivation, exported so the designer's
 invalid-drop toast can name the mismatch without re-deriving the rules. In the
@@ -124,7 +125,7 @@ Cyan, toolbox section "agents". An LLM loop, fully **port-driven**:
 | port | kind | notes |
 |---|---|---|
 | `prompt`, `system`, `model` | value in | `prompt` usually from a string node; `model` from a docked model node |
-| `tools` | value in, multi, accepts `tool` | mcp chip outputs |
+| `tools` | value in, multi, accepts `tool` | mcp and computer chip outputs |
 | `skills` | value in, multi, accepts `skill` | skill chip outputs |
 | `memory` | value in, **single**, accepts `memory` | one store per agent; a second edge replaces the first |
 | `session` | value in, **single**, accepts `session` | one chat per agent; makes the conversation persist across runs |
@@ -204,6 +205,31 @@ Wire-format tool names never leave the two client modules (`openrouter.ts`,
 decoded to `{entryId, toolName}` before any caller sees it, and that decode
 (`byWireName`) is also the allowlist that stops a model naming a tool it was
 never granted.
+
+### Computers (the `use_computer` grant)
+
+A computer chip (`computer:<uuid>`, lime, a `registry_entry` of kind
+`computer`) docked into `tools` grants the agent exactly one tool,
+`use_computer` (`lib/agent.ts` `USE_COMPUTER`), bound to that computer.
+`execAgent` resolves it from the chip's type like an MCP grant
+(`agent.computerIdFromNodeType`), only from a live entry, with no `exclude`,
+and counts it against `MAX_GRANTED_TOOLS`. The validator skips the exclusion
+check for it, since there is nothing to prune. A computer chip is a grant only:
+evaluated as a value it is `""`, and as a flow step it warns "is not
+executable" and is skipped. There is no plain computer node.
+
+At run time `runner.agentTurn` turns the grant into one tool spec,
+`use_computer(task, session?)`, whose description names the computer, what it
+can do and its sessions. The run's `tool` effect routes the call to
+`computerLoop.useComputer` with `runner.modelKey` for **the calling agent's own
+model** (`ToolFn`'s fifth argument is that slug). That inner loop takes a
+screenshot before every model turn and returns only the final text, which is
+the tool result. Each `use_computer` call debits one call from the agent's
+`MAX_AGENT_MCP_CALLS` budget; the inner loop has its own limits, set per
+computer (`docs/computers.md`). Saturn Agent's chat has no `use_computer`.
+
+The golden case `computer-agent-grant` pins the grant; two validator cases pin
+the chip into `tools` and the chip into an ordinary value input.
 
 ### Memory
 

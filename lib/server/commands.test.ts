@@ -27,6 +27,12 @@ const MAIN_RS = [
     "delete_memory_item", "wipe_memory_store",
 ];
 
+// the web app's computers (docs/computers.md)
+const COMPUTERS = [
+    "computers_available", "has_tailnet_key", "set_tailnet_key", "list_tailnet_machines", "setup_computer",
+    "save_computer", "reset_computer", "computer_status", "computer_screen",
+];
+
 const call = (u: string, cmd: string, args: Record<string, unknown> = {}) => commands[cmd](u, args);
 const UNKNOWN = "00000000-0000-4000-8000-0000000000ff";
 const PRINT_GRAPH = {
@@ -39,7 +45,7 @@ const PRINT_GRAPH = {
 
 describe("surface", () => {
     it("has every main.rs command that survived the port, plus the webhook pair", () => {
-        expect(Object.keys(commands).sort()).toEqual([...MAIN_RS, "webhook_url", "rotate_webhook_secret"].sort());
+        expect(Object.keys(commands).sort()).toEqual([...MAIN_RS, "webhook_url", "rotate_webhook_secret", ...COMPUTERS].sort());
     });
 });
 
@@ -143,7 +149,7 @@ describe("malformed args", () => {
             const only = await testUser();
             const key = `sk-ant-${Math.random()}`; // the list is cached per key
             await call(only, "set_anthropic_key", { value: key, clear: false });
-            const claude = { id: "anthropic:claude-x", name: "Claude X", outputModalities: ["text"], supportsReasoning: false };
+            const claude = { id: "anthropic:claude-x", name: "Claude X", outputModalities: ["text"], inputImage: true, supportsReasoning: false };
             expect(await call(only, "list_models")).toEqual([{ provider: "anthropic", label: "Anthropic", models: [claude] }]);
             // the user's own key went upstream, and OpenRouter was never asked
             expect(anthropicKeys).toEqual([`Bearer ${key}`]);

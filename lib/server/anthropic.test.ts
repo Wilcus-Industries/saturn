@@ -345,6 +345,28 @@ describe("over the wire", { timeout: 30_000 }, () => {
         expect(messagesOf(q.seen)).toHaveLength(1);
     });
 
+    it("sends a user image as a base64 block after its text, and refuses anything but a JPEG data URL", async () => {
+        const p = await peer({ messages: stream(sse([{ text: "ok" }], "end_turn")) });
+        server = p.server;
+        const messages: ChatRequest["messages"] = [
+            { role: "user", content: "task" },
+            { role: "user", content: "Current screen", image: "data:image/jpeg;base64,AAAA" },
+        ];
+        await chatComplete(key(), req({ messages }));
+        expect(messagesOf(p.seen)[0].messages).toEqual([
+            {
+                role: "user",
+                content: [
+                    { type: "text", text: "task" },
+                    { type: "text", text: "Current screen" },
+                    { type: "image", source: { type: "base64", media_type: "image/jpeg", data: "AAAA" } },
+                ],
+            },
+        ]);
+        const png: ChatRequest["messages"] = [{ role: "user", content: "x", image: "data:image/png;base64,AAAA" }];
+        await expect(chatComplete(key(), req({ messages: png }))).rejects.toThrow("model call failed: unsupported image");
+    });
+
     it("refuses a tool it never granted", async () => {
         server = (await peer({ messages: stream(sse([{ tool: { id: "t", name: "rm_rf", input: {} } }], "tool_use")) })).server;
         await expect(chatComplete(key(), req({ tools: [spec(A, "get/price")] }))).rejects.toThrow(
@@ -628,9 +650,9 @@ describe("over the wire", { timeout: 30_000 }, () => {
         fail = false;
         const rows = await listModels(k1); // the failure was not cached
         expect(rows).toEqual([
-            { id: "anthropic:claude-think", name: "Claude Think", outputModalities: ["text"], supportsReasoning: true },
-            { id: "anthropic:claude-budget", name: "claude-budget", outputModalities: ["text"], supportsReasoning: true },
-            { id: "anthropic:claude-plain", name: "Plain", outputModalities: ["text"], supportsReasoning: false },
+            { id: "anthropic:claude-think", name: "Claude Think", outputModalities: ["text"], inputImage: true, supportsReasoning: true },
+            { id: "anthropic:claude-budget", name: "claude-budget", outputModalities: ["text"], inputImage: true, supportsReasoning: true },
+            { id: "anthropic:claude-plain", name: "Plain", outputModalities: ["text"], inputImage: true, supportsReasoning: false },
         ]);
         await listModels(k1);
         const k2 = key();

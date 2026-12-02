@@ -118,7 +118,7 @@ const names = readdirSync(join(DIR, "cases"))
     .sort();
 
 describe("golden fixtures", () => {
-    it("finds all 47 cases", () => expect(names.length).toBe(47));
+    it("finds all 48 cases", () => expect(names.length).toBe(48));
 
     it.each(names)("%s", async (name) => {
         const spec = JSON.parse(readFileSync(join(DIR, "cases", `${name}.json`), "utf8")) as Case;

@@ -30,6 +30,7 @@
 import { UUID_RE } from "@/lib/registry";
 import { emit } from "@/lib/server/bus";
 import { subscriptionsChanged } from "@/lib/server/events";
+import { daemonJson, daemonScreen, startSetup } from "@/lib/server/computer";
 import { beginMcpConnect, rotateWebhookSecret, webhookUrl } from "@/lib/server/inbound";
 import { discoverTools, McpAuthRequired } from "@/lib/server/mcp";
 import { countMemoryItems, deleteMemoryItem, listMemoryItems, wipeMemoryStore } from "@/lib/server/memory";
@@ -37,6 +38,7 @@ import { listModels as anthropicModels } from "@/lib/server/anthropic";
 import { listModels, type Model } from "@/lib/server/openrouter";
 import { ANTHROPIC, type Provider, PROVIDERS } from "@/lib/server/providers";
 import {
+    computerRow,
     deleteEntry,
     freshMcpToken,
     getUserRegistry,
@@ -45,6 +47,7 @@ import {
     mcpSecrets,
     mergeTools,
     parseTools,
+    saveComputer,
     saveEntry,
     saveMcpServer,
     saveVariable,
@@ -72,6 +75,7 @@ import {
     updateWorkflowMeta,
     workflow,
 } from "@/lib/server/store";
+import { available, machines, stop as stopTailnet } from "@/lib/server/tailnet";
 import { errMsg } from "@/lib/server/util";
 import { validateGraph } from "@/lib/server/workflow";
 
@@ -464,6 +468,85 @@ export const commands: Record<string, (userId: string, args: Args) => Promise<un
     /** Empties a store without deleting it. The store's own row stays, so every
      *  node wired to it keeps resolving. */
     wipe_memory_store: async (u, a) => wipeMemoryStore(u, checkId(str(a, "entryId"))),
+
+    // --- new with the web port ---
+
+    // --- computers (docs/computers.md) ---
+
+    /** Which of tailscale, tailscaled and ssh this server lacks. */
+    computers_available: async () => available(),
+
+    has_tailnet_key: async (u) => has(u, Secret.TailnetKey),
+
+    /** Write-only like every key: blank keeps, `clear` removes. Either way the
+     *  user's running tailnet stops, so the next call joins with what is stored. */
+    set_tailnet_key: async (u, a) => {
+        const key = trimmedSecret(optStr(a, "key"), "Key too long");
+        if (key && !/^tskey-[A-Za-z0-9_-]+$/.test(key)) throw new Error("That isn't a Tailscale auth key (tskey-…)");
+        await set(u, Secret.TailnetKey, key, bool(a, "clear"));
+        stopTailnet(u);
+        return null;
+    },
+
+    list_tailnet_machines: async (u) => machines(u),
+
+    /** Returns `{ runId }` at once; progress streams as `computer-setup`. */
+    setup_computer: async (u, a) => {
+        const id = optStr(a, "id");
+        return startSetup(u, {
+            dns: str(a, "dns"),
+            sshUser: str(a, "sshUser"),
+            password: str(a, "password"),
+            id: id === null ? null : checkId(id),
+        });
+    },
+
+    save_computer: async (u, a) => {
+        await saveComputer(u, checkId(str(a, "id")), {
+            name: str(a, "name"),
+            emoji: str(a, "emoji"),
+            description: str(a, "description"),
+            sessions: json(a, "sessions"),
+            screen: bool(a, "screen"),
+            shell: bool(a, "shell"),
+            limits: json(a, "limits"),
+        });
+        return null;
+    },
+
+    /** Wipes every session's browser profile and restarts the displays. */
+    reset_computer: async (u, a) => {
+        await daemonJson(u, checkId(str(a, "id")), "POST", "/reset", {});
+        return null;
+    },
+
+    /** The configured sessions, each with what the daemon reports and whether a
+     *  use_computer task holds it (computerLoop.ts keeps that lock on
+     *  globalThis). An unreachable computer is `online: false`, not an error. */
+    computer_status: async (u, a) => {
+        const id = checkId(str(a, "id")).toLowerCase();
+        const { config } = await computerRow(u, id);
+        const live = await daemonJson(u, id, "GET", "/status", undefined, 10_000).catch(() => null);
+        const running = new Set(
+            ((live as { sessions?: { name?: unknown; running?: unknown }[] } | null)?.sessions ?? [])
+                .filter((s) => s?.running === true)
+                .map((s) => s.name),
+        );
+        const busy = (globalThis as { __saturnComputerBusy?: Set<string> }).__saturnComputerBusy;
+        return {
+            online: live !== null,
+            sessions: config.sessions.map((name) => ({
+                name,
+                running: running.has(name),
+                busy: busy?.has(`${id}:${name}`) ?? false,
+            })),
+        };
+    },
+
+    computer_screen: async (u, a) => {
+        const jpeg = await daemonScreen(u, checkId(str(a, "id")), str(a, "session"));
+        return `data:image/jpeg;base64,${jpeg.toString("base64")}`;
+    },
 
     // --- new with the web port ---
 

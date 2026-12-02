@@ -3148,5 +3148,165 @@
         }
       ]
     }
+  },
+  {
+    "name": "computer-chip-into-agent-tools",
+    "graph": {
+      "nodes": [
+        {
+          "id": "r1",
+          "type": "run",
+          "x": 0,
+          "y": 0,
+          "config": {}
+        },
+        {
+          "id": "a1",
+          "type": "agent",
+          "x": 0,
+          "y": 0,
+          "config": {
+            "model": "openai/gpt-4o-mini"
+          }
+        },
+        {
+          "id": "c1",
+          "type": "computer:cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+          "x": 0,
+          "y": 0,
+          "config": {
+            "exclude": "not json"
+          }
+        }
+      ],
+      "edges": [
+        {
+          "id": "e1",
+          "from": {
+            "nodeId": "r1",
+            "portId": "out"
+          },
+          "to": {
+            "nodeId": "a1",
+            "portId": "in"
+          },
+          "kind": "flow"
+        },
+        {
+          "id": "e2",
+          "from": {
+            "nodeId": "c1",
+            "portId": "computer"
+          },
+          "to": {
+            "nodeId": "a1",
+            "portId": "tools"
+          },
+          "kind": "value"
+        }
+      ]
+    },
+    "entries": [
+      {
+        "key": "computer:cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+        "category": "computer",
+        "label": "pi",
+        "inputs": [],
+        "outputs": [
+          {
+            "id": "computer",
+            "label": "computer",
+            "kind": "value"
+          }
+        ]
+      }
+    ],
+    "expected": {
+      "errors": [],
+      "warnings": [],
+      "issues": []
+    }
+  },
+  {
+    "name": "computer-chip-into-ordinary-value-input",
+    "graph": {
+      "nodes": [
+        {
+          "id": "r1",
+          "type": "run",
+          "x": 0,
+          "y": 0,
+          "config": {}
+        },
+        {
+          "id": "c1",
+          "type": "computer:cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+          "x": 0,
+          "y": 0,
+          "config": {}
+        },
+        {
+          "id": "p1",
+          "type": "print",
+          "x": 0,
+          "y": 0,
+          "config": {}
+        }
+      ],
+      "edges": [
+        {
+          "id": "e1",
+          "from": {
+            "nodeId": "c1",
+            "portId": "computer"
+          },
+          "to": {
+            "nodeId": "p1",
+            "portId": "message"
+          },
+          "kind": "value"
+        },
+        {
+          "id": "e2",
+          "from": {
+            "nodeId": "r1",
+            "portId": "out"
+          },
+          "to": {
+            "nodeId": "p1",
+            "portId": "in"
+          },
+          "kind": "flow"
+        }
+      ]
+    },
+    "entries": [
+      {
+        "key": "computer:cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+        "category": "computer",
+        "label": "pi",
+        "inputs": [],
+        "outputs": [
+          {
+            "id": "computer",
+            "label": "computer",
+            "kind": "value"
+          }
+        ]
+      }
+    ],
+    "expected": {
+      "errors": [],
+      "warnings": [
+        "edge \"e1\" (c1.computer → p1.message): tool nodes only grant agents — this edge into an ordinary value input is ignored"
+      ],
+      "issues": [
+        {
+          "level": "warning",
+          "message": "edge \"e1\" (c1.computer → p1.message): tool nodes only grant agents — this edge into an ordinary value input is ignored",
+          "edgeId": "e1"
+        }
+      ]
+    }
   }
 ]

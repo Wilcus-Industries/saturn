@@ -5,7 +5,8 @@
 //
 // This is also where the interpreter's effects are wired to the real clients —
 // `integrations.execute`, `models.chatComplete`, `mcp.callTool` /
-// `memory.executeMemoryTool`, and the chat store. The seam stays a
+// `memory.executeMemoryTool`, `computerLoop.useComputer` (a computer chip's
+// use_computer, on the calling agent's own model), and the chat store. The seam stays a
 // parameter rather than a hard-coded call so the golden fixtures keep driving
 // the same walk with deterministic stubs.
 //
@@ -21,12 +22,14 @@
 // it accepts only the grammar that builder emits. A package would silently
 // disagree on exactly that rule. Schedules are evaluated in UTC.
 
-import { ALL_TOOLS, MAX_GRANTED_SKILLS, MAX_GRANTED_TOOLS } from "@/lib/agent";
+import { ALL_TOOLS, MAX_GRANTED_SKILLS, MAX_GRANTED_TOOLS, USE_COMPUTER } from "@/lib/agent";
 import { cronMatches } from "@/lib/cron";
 import type { ConsoleLine } from "@/lib/ipc";
-import { canCallTool, UUID_RE } from "@/lib/registry";
+import { canCallTool, type ComputerConfig, UUID_RE } from "@/lib/registry";
 import { describeImage, type Request, type Turn } from "@/lib/server/agent";
 import { emit as busEmit } from "@/lib/server/bus";
+// renamed so react-hooks/rules-of-hooks does not read it as a React hook
+import { useComputer as runComputerTask } from "@/lib/server/computerLoop";
 import { db } from "@/lib/server/db";
 import { samplePayload } from "@/lib/server/events";
 import { execute } from "@/lib/server/integrations";
@@ -103,6 +106,24 @@ export async function modelKey(userId: string, slug: string): Promise<ModelCred>
 const writeMismatch = (name: string) =>
     `the server declares "${name}" write-capable but it's granted read-only — allow read+write in settings`;
 
+/** The model wrote `input`; anything that is not a JSON *object* is refused
+ *  before it can reach a server or a computer (an array or a scalar is not
+ *  arguments). Blank is `{}`. */
+function toolArgs(input: string): Record<string, unknown> {
+    if (input.length > MAX_TOOL_INPUT) throw new Error("input too long");
+    if (!input.trim()) return {};
+    let parsed: unknown = null;
+    try {
+        parsed = JSON.parse(input);
+    } catch {
+        // falls through to the shape error below
+    }
+    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+        throw new Error('input must be a JSON object, e.g. {"symbol":"NVDA"}');
+    }
+    return parsed as Record<string, unknown>;
+}
+
 /** One MCP tool call for a workflow run (`executeMcpTool`). Throws the message
  *  the console, the run log and the model render. */
 export async function executeMcpTool(userId: string, entryId: string, toolName: string, input: string): Promise<string> {
@@ -115,22 +136,7 @@ export async function executeMcpTool(userId: string, entryId: string, toolName: 
     const tool = entry.tools.find((t) => t.name === toolName);
     if (!tool?.enabled) throw new Error(`tool "${toolName}" is not enabled`);
     if (!canCallTool(tool)) throw new Error(writeMismatch(toolName));
-
-    // the model wrote this; anything that is not a JSON *object* is refused
-    // before it can reach the server (an array or a scalar is not arguments)
-    let args: Record<string, unknown> = {};
-    if (input.trim()) {
-        let parsed: unknown = null;
-        try {
-            parsed = JSON.parse(input);
-        } catch {
-            // falls through to the shape error below
-        }
-        if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
-            throw new Error('input must be a JSON object, e.g. {"symbol":"NVDA"}');
-        }
-        args = parsed as Record<string, unknown>;
-    }
+    const args = toolArgs(input);
 
     const [token] = await freshMcpToken(userId, entry);
     try {
@@ -197,6 +203,15 @@ async function agentTurn(userId: string, rows: Entry[], req: Request): Promise<T
     const seen = new Set<string>(); // "<entry>:<tool>", across chips
     for (const grant of req.tools) {
         const row = rows.find((r) => r.id === grant.entryId && r.kind === "mcp");
+        // a computer chip's grant (an MCP tool that merely shares the name
+        // resolves through its own row below)
+        if (grant.toolName === USE_COMPUTER && !row) {
+            const pc = rows.find((r) => r.id === grant.entryId && r.kind === "computer");
+            if (!pc?.computer) throw new Error("computer not found");
+            if (!seen.has(`${pc.id}:${USE_COMPUTER}`)) specs.push(computerSpec(pc.id, pc.name, pc.computer));
+            seen.add(`${pc.id}:${USE_COMPUTER}`);
+            continue;
+        }
         if (grant.toolName === ALL_TOOLS) {
             if (!row) throw new Error("MCP server not found");
             for (const tool of row.tools) {
@@ -264,6 +279,28 @@ async function agentTurn(userId: string, rows: Entry[], req: Request): Promise<T
         toolCalls,
         image,
         ...(native !== undefined ? { native } : {}),
+    };
+}
+
+/** The one `use_computer` tool a computer chip grants. The description names
+ *  the computer so two granted computers read apart; buildToolDefs prefixes the
+ *  second one's wire name with its entry id, so they decode apart too. */
+function computerSpec(id: string, name: string, c: ComputerConfig): ToolSpec {
+    const can = [c.screen && "see its screen and drive its Chromium browser", c.shell && "run shell commands"]
+        .filter(Boolean)
+        .join(" and ");
+    return {
+        toolRef: { entryId: id, toolName: USE_COMPUTER, exclude: [] },
+        description: `Hand a task to the computer "${name}", a Linux machine that can ${can || "do nothing (screen and shell are both off)"}. It works the task on its own and returns a plain-text answer.`,
+        params: [
+            { name: "task", type: "string", required: true, description: "what to do, in plain language, with everything needed to finish it" },
+            {
+                name: "session",
+                type: "string",
+                required: false,
+                description: `the persistent session to work in, one of: ${c.sessions.join(", ")} (default ${c.sessions[0]})`,
+            },
+        ],
     };
 }
 
@@ -346,7 +383,12 @@ export async function executeRun(
     const effects: Effects = {
         send: (provider, config, message) => execute(provider, config, message, lookup, signal),
         model: (req) => executeAgentTurn(userId, rows, req),
-        tool: (isMemory, entryId, toolName, input) => executeTool(userId, isMemory, entryId, toolName, input),
+        // a computer row's use_computer runs its inner loop on the calling
+        // agent's own model; modelKey stays the only key path
+        tool: async (isMemory, entryId, toolName, input, model) =>
+            toolName === USE_COMPUTER && rows.some((r) => r.id === entryId && r.kind === "computer")
+                ? runComputerTask(userId, entryId, toolArgs(input), await modelKey(userId, model), signal)
+                : executeTool(userId, isMemory, entryId, toolName, input),
         // the `agent` node's session port: a chat chip's prior turns in, this
         // run's exchange back out. Same store the chat reads, so a persisted
         // agent conversation is readable — and answerable — in the app.

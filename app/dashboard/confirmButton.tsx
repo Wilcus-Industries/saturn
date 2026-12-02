@@ -19,9 +19,13 @@ export default function ConfirmButton({
     // text size — most callers keep the text-sm default, the designer topbar
     // passes text-xs to match its control cluster
     sizeClass = "text-sm",
+    // a word for the disarmed state instead of the bin, for a confirm that
+    // destroys something other than the row itself (a computer's Reset)
+    label,
 }: {
     onConfirm: () => void | Promise<void>;
     sizeClass?: string;
+    label?: string;
 }) {
     const [armed, setArmed] = useState(false);
 
@@ -37,13 +41,13 @@ export default function ConfirmButton({
                 type={"button"}
                 // the glyph is aria-hidden and the word is gone, so the button
                 // would otherwise have no accessible name at all
-                aria-label={"Delete"}
-                title={"Delete"}
+                aria-label={label ?? "Delete"}
+                title={label ?? "Delete"}
                 onClick={() => setArmed(true)}
                 className={`font-mono ${sizeClass} text-gray-400 hover:text-red-500`}
             >
                 {/* 1em, so it still tracks whatever `sizeClass` the caller passed */}
-                <Trash />
+                {label ?? <Trash />}
             </button>
         );
     }

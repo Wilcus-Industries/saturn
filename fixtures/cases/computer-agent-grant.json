@@ -1,0 +1,91 @@
+{
+  "entries": [
+    {
+      "key": "computer:cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+      "category": "computer",
+      "label": "pi",
+      "inputs": [],
+      "outputs": [
+        {
+          "id": "computer",
+          "label": "computer",
+          "kind": "value"
+        }
+      ]
+    }
+  ],
+  "graph": {
+    "nodes": [
+      {
+        "id": "ev",
+        "type": "run",
+        "x": 0,
+        "y": 0,
+        "config": {}
+      },
+      {
+        "id": "q",
+        "type": "string",
+        "x": 0,
+        "y": 0,
+        "config": {
+          "value": "TOOL use_computer"
+        }
+      },
+      {
+        "id": "pi",
+        "type": "computer:cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+        "x": 0,
+        "y": 0,
+        "config": {}
+      },
+      {
+        "id": "a",
+        "type": "agent",
+        "x": 0,
+        "y": 0,
+        "config": {
+          "model": "stub/model"
+        }
+      }
+    ],
+    "edges": [
+      {
+        "id": "ev.out-a.in",
+        "from": {
+          "nodeId": "ev",
+          "portId": "out"
+        },
+        "to": {
+          "nodeId": "a",
+          "portId": "in"
+        },
+        "kind": "flow"
+      },
+      {
+        "id": "q.out-a.prompt",
+        "from": {
+          "nodeId": "q",
+          "portId": "out"
+        },
+        "to": {
+          "nodeId": "a",
+          "portId": "prompt"
+        },
+        "kind": "value"
+      },
+      {
+        "id": "pi.computer-a.tools",
+        "from": {
+          "nodeId": "pi",
+          "portId": "computer"
+        },
+        "to": {
+          "nodeId": "a",
+          "portId": "tools"
+        },
+        "kind": "value"
+      }
+    ]
+  }
+}

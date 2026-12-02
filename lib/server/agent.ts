@@ -91,6 +91,10 @@ export const memoryIdFromNodeType = (type: string): string | null =>
 export const sessionIdFromNodeType = (type: string): string | null =>
     type.startsWith("session:") && type.length === 44 ? type.slice(8) : null;
 
+/** `computer:` is 9 chars, so 45 total. A computer chip grants USE_COMPUTER. */
+export const computerIdFromNodeType = (type: string): string | null =>
+    type.startsWith("computer:") && type.length === 45 ? type.slice(9) : null;
+
 // --- the loop ---------------------------------------------------------------
 
 /** One LLM agent loop: call the model, execute its tool calls, feed the results
@@ -168,7 +172,7 @@ export async function runLoop(
             emit({ kind: "info", text: `agent: → ${call.toolName}…` });
             let text: string;
             try {
-                text = await callTool(isMemory, call.entryId, call.toolName, call.arguments);
+                text = await callTool(isMemory, call.entryId, call.toolName, call.arguments, req.model);
                 emit({ kind: "info", text: truncate(`agent: ${call.toolName} → ${text || "(empty)"}`) });
             } catch (e) {
                 // feed the error back — the model can often recover

@@ -234,12 +234,15 @@ export default function AgentPod({
             const chip = byKey[d.node.type];
             if (!chip) return null;
             const open = unfolded === d.node.id;
+            const hasTools = portId === "tools" && typeof chip.toolName === "string";
             return row(
                 d,
                 <EntryIcon entry={chip} />,
                 chip.label,
                 chip.description ?? chip.label,
-                portId === "tools" && (
+                // only an MCP chip has a tool list; a computer chip grants
+                // exactly one tool, so there is nothing to unfold
+                hasTools && (
                     <button
                         type={"button"}
                         aria-expanded={open}
@@ -250,7 +253,7 @@ export default function AgentPod({
                         <span aria-hidden>{open ? "▾ " : "▸ "}</span>tools
                     </button>
                 ),
-                portId === "tools" && open && checklist(d, chip),
+                hasTools && open && checklist(d, chip),
             );
         });
     };

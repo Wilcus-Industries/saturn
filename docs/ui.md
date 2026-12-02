@@ -14,6 +14,8 @@
 | `/dashboard/workflows/designer?id=` | `(shell)/workflows/designer/page.tsx` | renders nothing — see below |
 | `/dashboard/memory` | `(shell)/memory/page.tsx` | |
 | `/dashboard/memory/store?id=` | `(shell)/memory/store/page.tsx` | |
+| `/dashboard/computers` | `(shell)/computers/page.tsx` | the tailnet key, the computer list, Add computer |
+| `/dashboard/computers/computer?id=` | `(shell)/computers/computer/page.tsx` | one computer — see Computers below |
 | `/dashboard/settings` | `(shell)/settings/page.tsx` | reads `?connected=` / `?connect_error=` |
 
 And the server's own routes, none of which renders a page:
@@ -94,8 +96,8 @@ and `<main>` under it as the only scroller. It is a **client** component, becaus
 it decides on `usePathname()` which of its two lower children is showing:
 `<main>` or the designer host (above). They are siblings, never nested, and
 exactly one is `display:none` — which is why the designer needs no height calc of
-its own, just `flex-1` in the `h-dvh` column. `nav.ts` holds the four
-destinations and `isActive`.
+its own, just `flex-1` in the `h-dvh` column. `nav.ts` holds the five
+destinations (Agent, Workflows, Memory, Computers, Settings) and `isActive`.
 
 **There is no sidebar** and the shell stores no UI preference: nothing on
 `<html>`, no `<head>` script. If one comes back, a `<head>` script plus
@@ -160,7 +162,8 @@ backend speaks in exactly two:
   `EventSource` on `/api/events` per tab, opened on the first listener and shared
   by all of them, multiplexed by event name (each message is `{ name, payload }`).
   It carries `run-log`, `run-value` and `run-finished` during a test run,
-  `saturn-delta` / `saturn-done` during an agent turn, and `data-changed` after
+  `saturn-delta` / `saturn-done` during an agent turn, `computer-setup` during
+  a computer's setup (see Computers below), and `data-changed` after
   mutations nobody was awaiting. Every event is emitted **per user**
   (`bus.emit(userId, …)`), so a tab only ever sees its own account's. `onEvent`
   resolves once the stream is open — the server subscribes before it answers —
@@ -424,6 +427,67 @@ same tab navigates (http(s) only — anything else shows an error). The callback
 route sends the browser back to `/dashboard/settings?connected=<entryId>` or
 `?connect_error=<message>`; the page shows the notice once and clears the query
 with `history.replaceState`.
+
+## Computers
+
+How computers work is `docs/computers.md`; this is the UI. Both pages share
+`computers/shared.tsx`.
+
+**The Computers tab** (`computers/page.tsx`) first asks `computers_available`.
+When the server lacks `tailscale`, `tailscaled` or `ssh`, it shows a "not
+available on this server" notice naming what is missing, and nothing else.
+Otherwise it shows:
+
+- the Tailscale auth key, through the shared `SecretForm` (its `arg` prop sends
+  the value as `key` to `set_tailnet_key`), with a note asking for a reusable,
+  ephemeral key and saying keys expire within 90 days;
+- the computer list, from `list_registry` filtered to kind `computer`, each
+  with an online dot from `computer_status`, polled every 10 seconds;
+- **+ Add computer**, disabled until a key is saved. Its dialog lists
+  `list_tailnet_machines` (offline machines disabled) and takes an ssh login and
+  an optional password. The form is uncontrolled: the password is read once from
+  the `FormData` on submit and never held in React state.
+
+**The setup console** (`useSetup`, `SetupConsole`) subscribes to
+`computer-setup` *before* calling `setup_computer`, keeps the early events until
+the `runId` is known, then shows only that run's lines in a polite live log.
+The last event is `{ runId, done: true, ok, error?, computerId? }`; success
+offers "Open computer →". Closing the console does not stop the run; the server
+finishes it and emits `data-changed`.
+
+**The computer page** (`computers/computer/page.tsx`) reads `?id=` behind
+`Suspense`. It holds:
+
+- a session picker and that session's live screen (`computer_screen`), polled
+  every 1.5 seconds while the page is mounted, the tab is visible and the
+  computer is online. `computer_status` is polled every 5 seconds and labels the
+  session busy, idle, stopped or offline;
+- the settings form (`save_computer`): name, emoji, note, the screen and shell
+  toggles, the session list and the five limits;
+- **Run setup again**, which re-runs `setup_computer` with the stored host and
+  the row's id, to upgrade the daemon and mint a new token;
+- **Reset** (`reset_computer`) and **Delete** (`delete_registry_entry`), both
+  behind `ConfirmButton`. Reset passes a `label`, which shows that word instead
+  of the bin icon.
+
+`usePoll` uses chained timeouts, not an interval, so a slow call never overlaps
+the next, and skips its ticks while the tab is hidden, so a background tab asks
+the computer for nothing.
+
+The commands, all in `lib/server/commands.ts`:
+
+| command | does |
+|---|---|
+| `computers_available` | `{ available, missing }` for the three binaries |
+| `has_tailnet_key` / `set_tailnet_key { key, clear }` | the write-only tailnet key; a save or clear stops the user's tailnet |
+| `list_tailnet_machines` | the Linux peers of the user's tailnet: `{ name, dns, os, online }` |
+| `setup_computer { dns, sshUser, password, id? }` | starts setup and returns `{ runId }` at once |
+| `save_computer { id, name, emoji, description, sessions, screen, shell, limits }` | the page's settings form |
+| `reset_computer { id }` | the daemon's `/reset` |
+| `computer_status { id }` | `{ online, sessions: [{ name, running, busy }] }` |
+| `computer_screen { id, session }` | one session's screen as a `data:image/jpeg;base64,…` URL |
+
+The screen preview needs no CSP change: `img-src` already allows `data:`.
 
 ## Duplication left over from the parallel build
 

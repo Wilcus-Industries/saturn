@@ -386,7 +386,8 @@ export function validateGraphStrict(g: unknown, byKey: Map<string, Entry>, githu
     // excluded names the server doesn't have are harmless but likely typos
     for (const node of graph.nodes) {
         const entry = known(node);
-        if (!entry || chipKind(entry) !== "tool") continue;
+        // a computer chip is a "tool" chip too, but has no exclude to prune
+        if (!entry || entry.category !== "mcp" || chipKind(entry) !== "tool") continue;
         const exclude = parseToolExclusions(cfg(node, "exclude"));
         if (!exclude) {
             issues.push(

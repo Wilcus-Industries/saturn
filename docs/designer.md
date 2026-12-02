@@ -137,8 +137,9 @@ step. Instant-delete-on-click is gone.
 Four tabbed groups — `blocks` / `apps` / `agents` / `models` — over a pinned
 bottom **variables** split. The `agents` group is the grant chips in category
 order: the agent node (`saturn`, headingless), then
-`tools` / `skills` / `memory` / `chats` (`AGENTS_CATEGORIES`). Chats come from `saturn_list_sessions`, not the registry,
-so their empty state points at Saturn Agent rather than settings (`EMPTY_HINT`). Per-group entry lists are built in `useMemo`s, not
+`tools` / `skills` / `memory` / `chats` / `computers` (`AGENTS_CATEGORIES`). Chats come from `saturn_list_sessions`, not the registry,
+so their empty state points at Saturn Agent rather than settings (`EMPTY_HINT`). Computers are registry rows made by
+setup, so theirs points at the Computers tab. Per-group entry lists are built in `useMemo`s, not
 inline JSX.
 
 Search matches a node's label, `key`, app/group name, description, config-field
@@ -229,7 +230,9 @@ One pod at a time: `openAgentId` holds only while the selection is exactly that
 agent, so any selection change closes it. The pod renders in screen space beside
 the zoomed world layer, 320px wide, 12px under the square, clamped into the
 canvas, and holds everything inline — model (an unpreset slug stays editable),
-tools with each MCP chip's tool checklist (`config.exclude`), skills, memory,
+tools with each MCP chip's tool checklist (`config.exclude`; a computer chip
+sits in the same list with no checklist, because it grants exactly
+`use_computer`), skills, memory,
 chat, the system prompt (locked while its port is wired) and the output and
 reasoning selects, whose options come from the resolved model for the open agent
 only. Its pointer-downs and keys stop at the pod (no pan, no window ladder
@@ -355,7 +358,8 @@ graph-independent anchors: flow `in` mid-left, `out` / `result` at 1/3 and 2/3
 down the right edge, `system` / `prompt` / `model` at 1/4, 1/2, 3/4 along the
 bottom. Any other input (a stray old edge into `tools`) lands on the `prompt`
 anchor. `node.tsx` reads its marker positions from `portGeometry` itself.
-Grant chips carry no port marker; they only dock.
+Grant chips carry no port marker; they only dock. A computer chip
+(`isComputerChipEntry`) is part of `isChipEntry` and takes the 48px skill size.
 
 `node.tsx` defines exactly **one** component. `BlockShell` (the borderless outer
 wrapper + selection outline + drag handlers all eight shape branches render),

@@ -14,12 +14,14 @@ export default function SecretForm({
     placeholder,
     isSet,
     cmd,
+    arg = "value",
     onSaved,
 }: {
     field: string;
     placeholder: string;
     isSet: boolean;
     cmd: string;
+    arg?: string; // the command's name for the value — set_tailnet_key takes `key`
     onSaved: () => void;
 }) {
     const [error, setError] = useState<string | null>(null);
@@ -33,7 +35,7 @@ export default function SecretForm({
                     // trimmed here as well as on the server — an accidental
                     // space must read as "keep", not overwrite
                     await call(cmd, {
-                        value: String(formData.get("value") ?? "").trim(),
+                        [arg]: String(formData.get("value") ?? "").trim(),
                         clear: formData.get("clear") === "on",
                     });
                 } catch (err) {
