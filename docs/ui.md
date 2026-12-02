@@ -6,8 +6,8 @@
 
 | route | file | notes |
 |---|---|---|
-| `/` | `(saturn)/page.tsx` | public landing page; `proxy.ts` sends a session-cookie holder to `/dashboard/agent` |
-| `/login` | `app/login/page.tsx` + `loginForm.tsx` | sign in with Google |
+| `/` | `(saturn)/page.tsx` | public landing page; Get Started and Sign In both link to `/login`; `proxy.ts` sends a session-cookie holder to `/dashboard/agent` |
+| `/login` | `(saturn)/login/page.tsx` + `connect.tsx` | sign in with Google, under the same Saturn sky as `/` |
 | `/dashboard/agent` | `(shell)/agent/page.tsx` | Saturn Agent — the front door |
 | `/dashboard/workflows` | `(shell)/workflows/page.tsx` | |
 | `/dashboard/workflows/runs?id=` | `(shell)/workflows/runs/page.tsx` | |
@@ -71,21 +71,23 @@ security check. The authority is `requireUser()` on every RPC call and on the
 event stream, which is why `/api/*` is not matched: an API caller gets a 401, not
 an HTML redirect.
 
-`/login` is a server component for the two things the form cannot know from the
+`/login` shares `(saturn)/layout.tsx` with the landing page, so the Saturn scene
+stays mounted while the two swap (`pageTransition.tsx`; a moon joins the sky on
+`/login`, `scene.tsx`). It is a server component for the two things the form cannot know from the
 browser: it does a **real** session check (a stale cookie bounced by a presence
 check would leave its owner unable to sign in again) and reads whether
 `lib/auth.ts` registered Google, so the page follows the server's env rather
-than the build machine's. **Google is the only way in**: `loginForm.tsx` is one
+than the build machine's. **Google is the only way in**: `connect.tsx` is one
 "Continue with Google" button (`authClient.signIn.social` through
 `lib/auth-client.ts`, landing on `/dashboard/agent`) — or, with no Google
 credentials set, a notice naming the two variables. There is no sign-up step: a
 Google account's first sign-in creates its user, and nothing closes sign-up
 behind the first one.
 
-**Sign-out lives in the chat sidebar's account menu** (`agent/sessionSidebar.tsx`
-`UserRow`) — the top bar's email and "Sign out" button were removed on
-2026-12-01. It is therefore reachable from `/dashboard/agent` only; the other
-pages have no sidebar and no sign-out control. It is a full reload to `/login`,
+**Sign-out lives in the top bar's account menu** (`app/dashboard/userMenu.tsx`,
+rendered by `topBar.tsx`): the signed-in user's Google picture at the bar's right
+edge, on every shell page. It moved there from the foot of the chat sidebar on
+2026-12-02. It is a full reload to `/login`,
 not a router push: the chat transcript and the open designer live in module
 state, and none of it may survive into the next account. `call()` sends the
 browser to `/login` itself on any 401, so an expired session ends in the same
@@ -220,15 +222,11 @@ starts a chat; the plus fades with the column and the rail clips it, so a chat i
 started from the open column only. Every chat is a card of its own — a hairline
 `rounded-lg` tile (an inset ring again) holding its name over when it was last
 written to, with a gap to the next; the open one is filled and framed stronger,
-and on the rail the same tiles are squares around a glyph. The bottom
-row, ruled off from the scrolling list, is who is signed in
-(`authClient.useSession()`): their Google picture in the gutter cell — all the
-rail shows of it — with the name and, smaller, the address beside it when open.
-Everything under that rule is one button, edge to edge and down to the card's
-bottom edge, opening the account menu: `settings` (a placeholder that only
-closes the menu) and a red `sign out`. The menu is portalled to
-`<body>` and placed with `fixed` off the row's rect, opening upward — the aside
-is `overflow-hidden`, so anything positioned inside it is clipped to the column.
+and on the rail the same tiles are squares around a glyph. The account
+menu is not here: it is the picture at the right end of the top bar
+(`userMenu.tsx`, `authClient.useSession()`), opening `settings` and a red
+`sign out`. The menu is portalled to `<body>` and placed with `fixed` off the
+button's rect, opening downward.
 The picture loads from `lh3.googleusercontent.com`, which `next.config.ts`'s
 `img-src` allows for exactly this; an account without one, or a failed load,
 gets its initial on a tile.
