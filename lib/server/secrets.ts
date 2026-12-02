@@ -46,6 +46,8 @@ import { env } from "@/lib/server/env";
  *   `deleteEntrySecrets` must never sweep it.
  * - `computer-token:<uuid>` — a computer's daemon bearer token, minted by the
  *   server at setup (computer.ts) and never shown to anyone
+ * - `provider-key:<uuid>` — the API key of a model provider the user added
+ *   (registry kind `provider`). Sent only to that row's own base URL.
  *
  * The `<kind>:<uuid>` shape is what makes an entry id unambiguous: three
  * different secrets can belong to the same registry entry, and
@@ -68,6 +70,7 @@ export class Secret {
     static Variable = (id: string) => new Secret(`variable:${id}`);
     static readonly TailnetKey = new Secret("tailnet-key");
     static ComputerToken = (id: string) => new Secret(`computer-token:${id}`);
+    static ProviderKey = (id: string) => new Secret(`provider-key:${id}`);
 
     account(): string {
         return this.name;
@@ -158,6 +161,7 @@ export async function deleteEntrySecrets(userId: string, entryId: string): Promi
         Secret.McpOauth(entryId),
         Secret.Variable(entryId),
         Secret.ComputerToken(entryId),
+        Secret.ProviderKey(entryId),
     ].map((s) => s.account());
     await db.query(`delete from secret where user_id = $1 and account = any($2)`, [userId, accounts]);
 }

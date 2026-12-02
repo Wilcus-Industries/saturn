@@ -2,6 +2,7 @@
 
 import { useCallback, useMemo, useState } from "react";
 import { Brain, Cubes, type IconType, Plug, Robot } from "@/app/dashboard/icons";
+import { CUSTOM_MODEL_PREFIX } from "@/lib/agent";
 import {
     CATALOG,
     CATALOG_BY_KEY,
@@ -90,8 +91,9 @@ function ModelChip({
     onSpawnStart: SpawnStart;
 }) {
     // openrouter display names lead with the company ("OpenAI: GPT-4o") —
-    // the logo already says it, so show only the model part in the cell
-    const shortName = model.name.slice(model.name.indexOf(":") + 1).trim();
+    // the logo already says it, so show only the model part in the cell.
+    // Colon AND space: a bare colon is part of an id ("llama3:8b")
+    const shortName = model.name.slice(model.name.indexOf(": ") + 1).trim();
     return (
         <div
             title={model.name}
@@ -117,6 +119,40 @@ function ModelChip({
                 {shortName}
             </span>
         </div>
+    );
+}
+
+// A custom provider whose model list could not be fetched: the user types the
+// model id, and a chip for it appears to drag out like any listed model.
+// `provider` is the section's id, `custom:<entry uuid>`, which is also the
+// prefix of every slug on it.
+function TypedModel({ provider, onSpawnStart }: { provider: string; onSpawnStart: SpawnStart }) {
+    const [id, setId] = useState("");
+    const typed = id.trim();
+    return (
+        <>
+            <input
+                value={id}
+                onChange={(e) => setId(e.target.value)}
+                placeholder={"Type a model id"}
+                aria-label={"Model id"}
+                spellCheck={false}
+                autoComplete={"off"}
+                className={
+                    "border border-foreground/15 bg-transparent px-2 py-1 text-[10px] outline-none " +
+                    "placeholder:text-gray-400 focus:border-foreground/40"
+                }
+            />
+            {/* the server's MODEL_ID charset; anything else could never run */}
+            {/^[\w.:/-]+$/.test(typed) && (
+                <div className={"grid grid-cols-3 gap-1"}>
+                    <ModelChip
+                        model={{ id: `${provider}:${typed}`, name: typed, outputModalities: ["text"], supportsReasoning: false }}
+                        onSpawnStart={onSpawnStart}
+                    />
+                </div>
+            )}
+        </>
     );
 }
 
@@ -314,6 +350,7 @@ export default function Toolbox({
                                 m.name.toLowerCase().includes(q) ||
                                 m.id.toLowerCase().includes(q),
                         ),
+                        p,
                     ] as const,
             ),
         [providers, q],
@@ -507,8 +544,9 @@ export default function Toolbox({
                             </p>
                         ))}
                     </section>
-                    {modelSections.map(([label, entries]) => (
-                        <section key={label} className={"flex flex-col gap-1.5"}>
+                    {/* keyed by provider id: two custom providers may share a name */}
+                    {modelSections.map(([label, entries, p]) => (
+                        <section key={p.provider} className={"flex flex-col gap-1.5"}>
                             <h2 className={"text-[10px] uppercase tracking-wider text-gray-400"}>
                                 {label}
                             </h2>
@@ -516,6 +554,9 @@ export default function Toolbox({
                                 <p className={"text-[10px] text-gray-400"}>
                                     {q ? "No matches" : "Couldn't load models"}
                                 </p>
+                            )}
+                            {p.models.length === 0 && p.provider.startsWith(CUSTOM_MODEL_PREFIX) && (
+                                <TypedModel provider={p.provider} onSpawnStart={onSpawnStart} />
                             )}
                             <div className={"grid grid-cols-3 gap-1"}>
                                 {entries.map((m) => (

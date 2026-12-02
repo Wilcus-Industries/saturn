@@ -2,7 +2,7 @@
 
 > Part of the Saturn docs set indexed in `CLAUDE.md`. How each becomes a node is in `docs/nodes.md`; the canvas is `docs/designer.md`.
 
-The registry is each user's own node types. One table, six kinds, four UI
+The registry is each user's own node types. One table, seven kinds, four UI
 surfaces:
 
 | kind | managed at | becomes |
@@ -13,6 +13,15 @@ surfaces:
 | `variable` | the **designer toolbox** | a value box, `variable:<uuid>` |
 | `saturn` | `/dashboard/settings` | **nothing** — see below |
 | `computer` | `/dashboard/computers` | a lime grant chip, `computer:<uuid>` — see below |
+| `provider` | `/dashboard/settings` (Models) | **no chip** — a section of models in both pickers, slugs `custom:<uuid>:<model id>` |
+
+A `provider` row is a model provider the user added (`registry.saveProvider`,
+command `save_model_provider`; `docs/open-decisions.md` §4.17): `config.serverUrl`
+is its base URL, `config.spec` is `openai` or `anthropic` and never changes,
+`config.icon` is the site's favicon as a `data:` URL the server fetched at save
+time (`""` shows a wrench). `getUserRegistry` projects `server_url`, `has_token`
+and `provider: { spec, icon }`. At most 10 per user. `buildUserCatalog` returns
+nothing for this kind.
 
 `registry_entry` is `(user_id, id, kind, name, emoji, description, config,
 created_at, updated_at)` with primary key **`(user_id, id)`**. Kind-specific
@@ -91,7 +100,8 @@ The row holds tools and nothing else.
 `secret` table (`lib/server/secrets.ts`), keyed `(user_id, account)` with the
 accounts `mcp-token:<uuid>`, `mcp-oauth:<uuid>`, `variable:<uuid>` and
 `computer-token:<uuid>` (a computer daemon's bearer token, minted by the server
-at setup and never shown to anyone). The user-level secrets are
+at setup and never shown to anyone) and `provider-key:<uuid>` (a custom model
+provider's API key, sent only to that row's base URL). The user-level secrets are
 `openrouter-key`, `anthropic-key`, `github-pat` and `tailnet-key` (the user's
 Tailscale auth key, which `deleteEntrySecrets` must never sweep). Each value is sealed
 with AES-256-GCM under `SATURN_SECRET_KEY` (a fresh nonce per write, the user id

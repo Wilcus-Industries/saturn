@@ -31,7 +31,7 @@
 import path from "node:path";
 import { db } from "@/lib/server/db";
 import { subscriptionsChanged } from "@/lib/server/events";
-import { parseRequestUrl } from "@/lib/server/http";
+import { guardedGet, MAX_URL, parseRequestUrl, readCapped } from "@/lib/server/http";
 import { type Authorized, type DiscoveredTool, refreshTokens, type TokenSet } from "@/lib/server/mcp";
 import { MEMORY_ID, TOOLS_ID, mergeTools as mergeSaturnTools } from "@/lib/server/saturn";
 import { deleteEntrySecrets, get, has, Secret, set } from "@/lib/server/secrets";
@@ -42,10 +42,13 @@ import {
     type ComputerLimits,
     DEFAULT_COMPUTER_LIMITS,
     DEFAULT_COMPUTER_SESSION,
+    faviconDomain,
     MAX_COMPUTER_LIMITS,
     MAX_COMPUTER_SESSIONS,
+    MAX_CUSTOM_PROVIDERS,
     MAX_MCP_TOOLS,
     type McpTool,
+    type ProviderSpec,
     type RegistryEntryRow,
     UUID_RE,
 } from "@/lib/registry";
@@ -98,8 +101,12 @@ export type McpOauth = {
  *  decided by `kind`. Defaults are left out on write (`configJson`), so a skill's
  *  config stays `{}`. */
 type Config = {
-    /** mcp */
+    /** mcp — the server URL; provider — the base URL */
     serverUrl: string;
+    /** provider — the wire format, fixed at creation. "" on every other kind. */
+    spec: ProviderSpec | "";
+    /** provider — the site's favicon as a `data:` URL, "" for none */
+    icon: string;
     /** mcp, saturn — the stored tool allowlist */
     tools: McpTool[];
     /** variable — write-only mode. Fixed at creation. */
@@ -110,6 +117,8 @@ type Config = {
 
 const EMPTY: Config = {
     serverUrl: "",
+    spec: "",
+    icon: "",
     tools: [],
     secret: false,
     value: "",
@@ -198,6 +207,8 @@ function parseConfig(raw: unknown): Config {
     const c = { ...EMPTY, ...(raw && typeof raw === "object" ? raw : {}) } as Config;
     const ok =
         typeof c.serverUrl === "string" &&
+        (c.spec === "" || c.spec === "openai" || c.spec === "anthropic") &&
+        typeof c.icon === "string" &&
         Array.isArray(c.tools) &&
         typeof c.secret === "boolean" &&
         typeof c.value === "string" &&
@@ -229,6 +240,8 @@ const computerOf = (c: Config): ComputerConfig => ({
 const configJson = (c: Config): string =>
     JSON.stringify({
         ...(c.serverUrl ? { serverUrl: c.serverUrl } : {}),
+        ...(c.spec ? { spec: c.spec } : {}),
+        ...(c.icon ? { icon: c.icon } : {}),
         ...(c.tools.length ? { tools: c.tools } : {}),
         ...(c.secret ? { secret: true } : {}),
         ...(c.value ? { value: c.value } : {}),
@@ -335,6 +348,13 @@ export async function getUserRegistry(userId: string): Promise<Entry[]> {
             const config = parseConfig(row.config);
             const isVariable = row.kind === "variable";
             const isComputer = row.kind === "computer";
+            const isProvider = row.kind === "provider";
+            // the bearer a row of this kind keeps: each kind has its own account
+            const token = isComputer
+                ? Secret.ComputerToken(row.id)
+                : isProvider
+                  ? Secret.ProviderKey(row.id)
+                  : Secret.McpToken(row.id);
             return {
                 id: row.id,
                 kind: row.kind,
@@ -356,7 +376,7 @@ export async function getUserRegistry(userId: string): Promise<Entry[]> {
                     ? config.secret
                         ? await has(userId, Secret.Variable(row.id))
                         : config.value !== ""
-                    : await has(userId, isComputer ? Secret.ComputerToken(row.id) : Secret.McpToken(row.id)),
+                    : await has(userId, token),
                 // `(oauth->>'accessToken' <> '')`: presence of the OAuth item is
                 // NOT enough — the pending set written before the redirect has no
                 // access token yet and must not read as connected.
@@ -365,6 +385,7 @@ export async function getUserRegistry(userId: string): Promise<Entry[]> {
                 // a secret variable's value is never projected here
                 value: isVariable && !config.secret ? config.value : "",
                 ...(isComputer ? { computer: computerOf(config) } : {}),
+                ...(isProvider && config.spec ? { provider: { spec: config.spec, icon: config.icon } } : {}),
             };
         }),
     );
@@ -613,6 +634,134 @@ export async function saveMcpServer(
     // save never leaves a secret with nothing pointing at it
     await set(userId, Secret.McpToken(entryId), authToken, clearToken);
     return entryId;
+}
+
+// --- custom model providers ---------------------------------------------------
+
+/** A multi-size .ico is commonly 15 KiB (api.openai.com's is). It rides every
+ *  `getUserRegistry` read, so the cap is tight; a larger one is dropped and the
+ *  tile shows the wrench. */
+const MAX_ICON_BYTES = 32_768;
+const ICON_TIMEOUT_MS = 4_000;
+/** Raster types only, matched exactly and written back as these literals, so
+ *  no header text reaches the stored `data:` URL. No SVG. */
+const ICON_MIMES = ["image/x-icon", "image/vnd.microsoft.icon", "image/png", "image/jpeg", "image/gif", "image/webp"];
+
+/**
+ * The base URL a provider row may store: http(s), no credentials, no query, no
+ * fragment, no trailing slash. Scheme-only, like `saveMcpServer`: the egress
+ * guard runs at every request (`providers.guardBase`), because a name that was
+ * public at save time can point elsewhere by the time it is called.
+ */
+function parseBaseUrl(raw: string): URL {
+    raw = raw.trim();
+    if (raw.length > MAX_URL) throw new Error("Base URL is too long");
+    let url: URL;
+    try {
+        url = parseRequestUrl(raw);
+    } catch {
+        throw new Error("Base URL must be an http or https URL");
+    }
+    if (url.username || url.password) throw new Error("Base URL must not carry credentials — the key goes in its own field");
+    if (url.search || url.hash) throw new Error("Base URL must not have a query or a fragment");
+    return url;
+}
+
+/**
+ * The site's favicon as a `data:` URL, or "" — never a failure: the tile falls
+ * back to the wrench. Tries the API host, then the brand's apex domain
+ * (api.example.com rarely serves one, example.com does).
+ */
+// ponytail: /favicon.ico only; parse the home page's <link rel="icon"> if real
+// providers turn out not to serve one there
+async function fetchIcon(base: URL): Promise<string> {
+    const apex = faviconDomain(base.href);
+    const origins = new Set([base.origin, ...(apex ? [`https://${apex}`] : [])]);
+    for (const origin of origins) {
+        try {
+            const res = await guardedGet(`${origin}/favicon.ico`, ICON_TIMEOUT_MS);
+            const type = (res.headers.get("content-type") ?? "").split(";")[0].trim().toLowerCase();
+            const mime = ICON_MIMES.find((m) => m === type);
+            if (!res.ok || !mime) {
+                await res.body?.cancel().catch(() => {});
+                continue;
+            }
+            const { bytes, truncated } = await readCapped(res, MAX_ICON_BYTES);
+            if (truncated || bytes.length === 0) continue;
+            return `data:${mime};base64,${bytes.toString("base64")}`;
+        } catch {
+            // unreachable, refused by the guard, timed out: try the next origin
+        }
+    }
+    return "";
+}
+
+/**
+ * Adds or edits a model provider the user defined. Returns the entry id.
+ *
+ * The key is sent only to the host it was entered for: moving the base URL to
+ * another origin without typing the key again is refused, or an edit could
+ * point a stored key at a host of someone's choosing. The spec is fixed at
+ * creation, since saved model slugs are only meaningful on the wire they were
+ * listed for.
+ */
+export async function saveProvider(
+    userId: string,
+    id: string | null,
+    name: string,
+    baseUrl: string,
+    spec: string,
+    apiKey: string,
+    clearKey: boolean,
+): Promise<string> {
+    const existingId = optionalId(id);
+    name = requiredName(name);
+    const url = parseBaseUrl(baseUrl);
+    const serverUrl = url.origin + url.pathname.replace(/\/+$/, "");
+    if (spec !== "openai" && spec !== "anthropic") throw new Error("Pick the API the provider speaks");
+    apiKey = apiKey.trim();
+    if (apiKey.length > MAX_TOKEN) throw new Error("Key too long");
+
+    let entryId: string;
+    if (existingId) {
+        const stored = await readConfig(userId, existingId, "provider");
+        if (!stored) throw new Error("Not found");
+        if (stored.spec !== spec) throw new Error("A provider's API cannot change — add a new provider instead");
+        const moved = new URL(stored.serverUrl).origin !== url.origin;
+        if (moved && (!apiKey || clearKey)) {
+            throw new Error("The base URL points at another host — enter the API key again");
+        }
+        const icon = moved ? await fetchIcon(url) : stored.icon;
+        await updateEntry(userId, existingId, "provider", name, null, null, { ...EMPTY, serverUrl, spec, icon });
+        entryId = existingId;
+    } else {
+        if ((await countKind(userId, "provider")) >= MAX_CUSTOM_PROVIDERS) {
+            throw new Error(`Limit of ${MAX_CUSTOM_PROVIDERS} custom providers reached`);
+        }
+        const icon = await fetchIcon(url);
+        entryId = await insertEntry(userId, "provider", name, "", "", { ...EMPTY, serverUrl, spec, icon });
+    }
+    // after the row, as in `saveMcpServer`: a rejected save leaves no orphan
+    await set(userId, Secret.ProviderKey(entryId), apiKey, clearKey);
+    return entryId;
+}
+
+/** One provider row as the model-call path needs it, or null: unknown id,
+ *  another user's id and a row of another kind all read the same. The key is
+ *  not here; `runner.modelKey` reads it. */
+export async function getProvider(
+    userId: string,
+    id: string,
+): Promise<{ name: string; baseUrl: string; spec: ProviderSpec } | null> {
+    const canon = canonId(id);
+    if (!canon) return null;
+    const { rows } = await db.query(
+        `select name, config from registry_entry where user_id = $1 and id = $2 and kind = 'provider'`,
+        [userId, canon],
+    );
+    if (!rows[0]) return null;
+    const c = parseConfig(rows[0].config);
+    return c.spec && c.serverUrl ? { name: rows[0].name, baseUrl: c.serverUrl, spec: c.spec } : null;
 }
 
 /**

@@ -37,6 +37,19 @@
 //   replay stays valid and identical on every later turn of the loop.
 // - A text block must hold non-whitespace text.
 //
+// A custom provider that speaks this API (a `Target` with `custom` set, passed
+// only by `models.ts`) runs on the same client pointed at the user's base URL.
+// That URL is account input, so those calls differ in five ways: `guardBase`
+// runs before the client is built and again inside the fetch wrapper on every
+// request the SDK makes; the request carries an allowlist of headers, so
+// neither `ANTHROPIC_CUSTOM_HEADERS` nor the SDK's telemetry headers reach the
+// host; the key is sent as `x-api-key` too, which compatible servers expect;
+// the response body is byte-capped; and the capability lookup is skipped (the
+// model list of such a server says nothing about thinking), so no reasoning
+// parameter is sent. Two SDK settings are load-bearing there: `maxRetries: 0`
+// and `redirect: "manual"`. A 30x is a failed call, never a second request, so
+// the key and the conversation cannot be walked to another host.
+//
 // Every failure is an `Error` whose message starts `model call failed: `,
 // phrased like openrouter.ts. No SDK message is ever passed through (one could
 // quote the key's header), and nothing here logs.
@@ -62,9 +75,18 @@ import {
     toReasoningParam,
     wireSafe,
 } from "@/lib/server/openrouter";
-import { ANTHROPIC, validModelId } from "@/lib/server/providers";
+import { ANTHROPIC, guardBase, validModelId } from "@/lib/server/providers";
 
 const API_URL = "https://api.anthropic.com";
+
+/** Where a call goes. The const `ANTHROPIC_API` is the default everywhere. */
+export type Target = { baseURL: string; name: string; timeoutMs: number; custom?: boolean };
+const ANTHROPIC_API: Target = { baseURL: API_URL, name: ANTHROPIC.name, timeoutMs: ANTHROPIC.timeoutMs };
+
+/** The request headers a custom host receives, besides the credential. */
+const CUSTOM_HEADERS = ["accept", "content-type", "anthropic-version", "anthropic-beta", "user-agent"];
+/** Response cap for a custom host (see openrouter.ts `MAX_CUSTOM_STREAM`). */
+const MAX_CUSTOM_RESPONSE = 16_777_216;
 /** Output cap per reply, thinking included. Clamped further to the model's own
  *  reported `max_tokens` (sending more is a 400). */
 const MAX_OUTPUT_TOKENS = 16_000;
@@ -124,7 +146,7 @@ async function loadCatalogue(apiKey: string): Promise<ModelCaps[]> {
     const out: ModelCaps[] = [];
     try {
         // the page iterator auto-paginates; API order is kept
-        for await (const m of client(apiKey, ANTHROPIC.timeoutMs).models.list({}, { signal: deadline })) {
+        for await (const m of client(apiKey, ANTHROPIC.timeoutMs, ANTHROPIC_API).models.list({}, { signal: deadline })) {
             // the stored slug (prefix included) must pass the run path's shape
             // check, or the row could be picked but never run
             if (typeof m.id !== "string" || !validModelId(ANTHROPIC_MODEL_PREFIX + m.id)) continue;
@@ -132,7 +154,7 @@ async function loadCatalogue(apiKey: string): Promise<ModelCaps[]> {
             if (out.length >= MAX_MODELS) break;
         }
     } catch (e) {
-        throw failure(e, deadline, ANTHROPIC.timeoutMs);
+        throw failure(e, deadline, ANTHROPIC.timeoutMs, ANTHROPIC.name);
     }
     return out;
 }
@@ -311,21 +333,44 @@ const toTool = (d: WireToolDef): Anthropic.Tool => ({
 
 // --- the call --------------------------------------------------------------
 
-function client(apiKey: string, timeoutMs: number): Anthropic {
+function client(apiKey: string, timeoutMs: number, target: Target): Anthropic {
     return new Anthropic({
         apiKey,
         authToken: null,
-        baseURL: API_URL,
+        baseURL: target.baseURL,
         maxRetries: 0,
         timeout: timeoutMs,
         // looked up per call: tests stub globalThis.fetch after module load.
         // The credential is re-set last, over anything ANTHROPIC_CUSTOM_HEADERS
         // put in the SDK's default headers (see the header comment).
-        fetch: (input, init) => {
-            const headers = new Headers(init?.headers);
-            headers.set("authorization", `Bearer ${apiKey}`);
-            headers.delete("x-api-key");
-            return globalThis.fetch(input, { ...init, headers, redirect: "manual" });
+        fetch: async (input, init) => {
+            const sent = new Headers(init?.headers);
+            if (!target.custom) {
+                sent.set("authorization", `Bearer ${apiKey}`);
+                sent.delete("x-api-key");
+                return globalThis.fetch(input, { ...init, headers: sent, redirect: "manual" });
+            }
+            // an account-chosen host: guarded on every request, sent only the
+            // allowlisted headers plus the key, and read under a byte cap
+            await guardBase(typeof input === "string" ? input : input instanceof URL ? input.href : input.url);
+            const headers = new Headers({ authorization: `Bearer ${apiKey}`, "x-api-key": apiKey });
+            for (const name of CUSTOM_HEADERS) {
+                const value = sent.get(name);
+                if (value !== null) headers.set(name, value);
+            }
+            const res = await globalThis.fetch(input, { ...init, headers, redirect: "manual" });
+            if (!res.body) return res;
+            let received = 0;
+            const capped = res.body.pipeThrough(
+                new TransformStream<Uint8Array, Uint8Array>({
+                    transform(chunk, controller) {
+                        received += chunk.byteLength;
+                        if (received > MAX_CUSTOM_RESPONSE) controller.error(new Error("response too large"));
+                        else controller.enqueue(chunk);
+                    },
+                }),
+            );
+            return new Response(capped, { status: res.status, statusText: res.statusText, headers: res.headers });
         },
         logLevel: "off",
         openTelemetry: false,
@@ -335,7 +380,7 @@ function client(apiKey: string, timeoutMs: number): Anthropic {
 /** Render any SDK failure. Connection and abort classes come before the
  *  generic APIError (they subclass it); an API error's body goes through
  *  openrouter's `modelError` (same `error.message` path). */
-function failure(e: unknown, deadline: AbortSignal, deadlineMs: number): Error {
+function failure(e: unknown, deadline: AbortSignal, deadlineMs: number, provider: string): Error {
     if (deadline.aborted || e instanceof Anthropic.APIConnectionTimeoutError) {
         return new Error(`model call failed: timed out after ${deadlineMs / 1000}s`);
     }
@@ -344,7 +389,7 @@ function failure(e: unknown, deadline: AbortSignal, deadlineMs: number): Error {
     if (e instanceof Anthropic.APIError) {
         // no status: an `error` event mid-stream (e.g. overloaded)
         if (e.status === undefined && !e.apiMessage) return new Error("model call failed: stream interrupted");
-        return new Error(modelError(e.error, e.status ?? 0, ANTHROPIC.name));
+        return new Error(modelError(e.error, e.status ?? 0, provider));
     }
     if (e instanceof Anthropic.AnthropicError) {
         // with a cause: the request could not be built (a key with a CR/LF
@@ -358,6 +403,7 @@ function failure(e: unknown, deadline: AbortSignal, deadlineMs: number): Error {
 }
 
 type Send = {
+    target: Target;
     apiKey: string;
     model: string;
     system: string;
@@ -382,8 +428,12 @@ async function send(s: Send): Promise<Anthropic.Message> {
     // a timeout; the shared cached fetch keeps going for other callers.
     const deadline = AbortSignal.timeout(s.deadlineMs);
     const signal = s.signal ? AbortSignal.any([deadline, s.signal]) : deadline;
-    const caps = await untilAborted(capsOf(s.apiKey, s.model), signal);
+    // never for a custom target: `capsOf` asks api.anthropic.com, and this
+    // key belongs to another host
+    const caps = s.target.custom ? null : await untilAborted(capsOf(s.apiKey, s.model), signal);
     if (s.signal?.aborted) throw new Aborted();
+    // outside the try below, so a refusal keeps its own message
+    if (s.target.custom) await guardBase(s.target.baseURL);
     const maxTokens = Math.min(MAX_OUTPUT_TOKENS, caps?.maxTokens ?? MAX_OUTPUT_TOKENS);
     const base = {
         model: s.model,
@@ -392,7 +442,7 @@ async function send(s: Send): Promise<Anthropic.Message> {
         ...(s.tools.length ? { tools: s.tools } : {}),
         ...reasoningParams(s.reasoning, caps, maxTokens, s.onDelta !== null),
     };
-    const anthropic = client(s.apiKey, s.deadlineMs);
+    const anthropic = client(s.apiKey, s.deadlineMs, s.target);
 
     const attempt = async (messages: Anthropic.MessageParam[]) => {
         const stream = anthropic.messages.stream({ ...base, messages }, { signal });
@@ -422,7 +472,7 @@ async function send(s: Send): Promise<Anthropic.Message> {
         }
     } catch (e) {
         if (s.signal?.aborted) throw new Aborted();
-        throw failure(e, deadline, s.deadlineMs);
+        throw failure(e, deadline, s.deadlineMs, s.target.name);
     }
 }
 
@@ -470,7 +520,11 @@ function settle(msg: Anthropic.Message): { blocks: Anthropic.ContentBlock[]; tex
 
 /** One turn for the agent node. `req.model` is already prefix-free. Tool calls
  *  decode through the same `byWireName` allowlist as openrouter.ts. */
-export async function chatComplete(apiKey: string, req: ChatRequest): Promise<ChatResult> {
+export async function chatComplete(
+    apiKey: string,
+    req: ChatRequest,
+    target: Target = ANTHROPIC_API,
+): Promise<ChatResult> {
     const { defs, byWireName, wireNameOf } = buildToolDefs(req.tools);
     const turns: Turn[] = req.messages.map((m: AgentMessage): Turn => {
         if (m.role === "assistant") {
@@ -491,13 +545,14 @@ export async function chatComplete(apiKey: string, req: ChatRequest): Promise<Ch
     });
 
     const msg = await send({
+        target,
         apiKey,
         model: req.model,
         system: req.system,
         turns,
         tools: defs.map(toTool),
         reasoning: req.reasoning,
-        deadlineMs: ANTHROPIC.timeoutMs,
+        deadlineMs: target.timeoutMs,
         signal: null,
         onDelta: null,
     });
@@ -532,6 +587,7 @@ export async function streamChat(
     apiKey: string,
     req: StreamRequest,
     onDelta: (d: Delta) => void,
+    target: Target = ANTHROPIC_API,
 ): Promise<{ toolCalls: StreamToolCall[]; native?: unknown }> {
     const system: string[] = req.system ? [req.system] : [];
     const turns: Turn[] = [];
@@ -559,6 +615,7 @@ export async function streamChat(
     let msg: Anthropic.Message;
     try {
         msg = await send({
+            target,
             apiKey,
             model: req.model,
             system: system.join("\n\n"),

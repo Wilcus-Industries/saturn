@@ -174,11 +174,17 @@ per-model chips just prefill
 vanish with the list.
 
 **The slug names its provider.** An `anthropic:<id>` slug runs on the Anthropic
-API with the prefix stripped exactly once; every other slug goes to OpenRouter
-exactly as stored (`providers.resolveModel`). `list_models` returns one group per
-connected provider (`{provider, label, models}`, the provider's own `id`/`name`,
-OpenRouter first; a provider that isn't connected is absent from the array), and
-Anthropic rows already carry the prefix. A row's `outputModalities` and `supportsReasoning` are
+API with the prefix stripped exactly once; a `custom:<entry uuid>:<model id>`
+slug runs on the provider row the user added under that id
+(`lib/registry.ts` `customSlug`, resolved in `runner.modelKey`); every other slug
+goes to OpenRouter exactly as stored (`providers.resolveModel`). `list_models`
+returns one group per connected provider (`{provider, label, models}`, the
+provider's own `id`/`name`, OpenRouter first; a provider that isn't connected is
+absent from the array), and Anthropic rows already carry the prefix. Custom
+providers follow, one group each with `provider` = `custom:<entry uuid>` and ids
+that are the full stored slugs. A custom group with no models (its list could not
+be fetched) takes a typed model id instead: an input in the toolbox section, the
+search box in the composer. A row's `outputModalities` and `supportsReasoning` are
 what lock the agent node's two selects. A preset-spawned node carries
 `config.preset = "1"` and shows a read-only name; a blank one keeps an editable
 slug input.

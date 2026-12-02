@@ -16,4 +16,13 @@ describe("model slug helpers", () => {
         expect(modelAuthorDomain("openai/gpt-4o")).toBe("openai.com");
         expect(modelAuthorDomain("claude-opus-5-5")).toBeNull();
     });
+
+    it("shows a custom provider's slug as its model id, whole", () => {
+        const id = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+        expect(modelShortName(`custom:${id}:llama3:8b`)).toBe("llama3:8b");
+        expect(modelShortName(`custom:${id}:openai/gpt-4o`)).toBe("openai/gpt-4o");
+        // the model id may still name a maker; the provider prefix never does
+        expect(modelAuthorDomain(`custom:${id}:openai/gpt-4o`)).toBe("openai.com");
+        expect(modelAuthorDomain(`custom:${id}:llama3:8b`)).toBeNull();
+    });
 });

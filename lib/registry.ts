@@ -4,10 +4,16 @@
 // Client-safe — the SQL and every mutation live in lib/server/registry.ts
 // (reached over RPC, lib/ipc.tsx), which imports these helpers rather than
 // restating them.
-import { ALL_TOOLS } from "@/lib/agent";
+import { ALL_TOOLS, CUSTOM_MODEL_PREFIX } from "@/lib/agent";
 import { type CatalogEntry, type McpToolParam, valuePort } from "@/lib/workflow";
 
-type RegistryKind = "mcp" | "skill" | "memory" | "variable" | "saturn" | "computer";
+type RegistryKind = "mcp" | "skill" | "memory" | "variable" | "saturn" | "computer" | "provider";
+
+// A model provider the user added (kind 'provider'): `server_url` is its base
+// URL and `has_token` says a key is stored. The spec is which wire format the
+// server speaks; it is picked at creation and never changes.
+export type ProviderSpec = "openai" | "anthropic";
+export const MAX_CUSTOM_PROVIDERS = 10;
 
 // A paired computer (kind 'computer', docs/computers.md). Everything here is
 // non-secret: the daemon's bearer token is a `secret` row and only ever shows
@@ -64,6 +70,9 @@ export type RegistryEntryRow = {
     secret: boolean; // variable only — true = write-only, false = viewable/editable
     value: string; // plaintext for regular (non-secret) variables only; '' otherwise
     computer?: ComputerConfig; // kind 'computer' only
+    // kind 'provider' only. `icon` is the site's favicon as a data: URL the
+    // server fetched at save time, or "" when it found none.
+    provider?: { spec: ProviderSpec; icon: string };
 };
 
 export const MAX_MCP_TOOLS = 40;
@@ -81,6 +90,20 @@ const userNodeKey = (kind: RegistryKind, id: string) => `${kind}:${id}`;
 // Anchored + case-insensitive, never /g — no lastIndex state, so one shared
 // object is safe to .test() from anywhere.
 export const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+// `custom:<uuid>:<model>` → the provider row's id (lowercased, as the registry
+// stores it) and the model id for its wire. Fixed offsets, because the model id
+// may hold colons of its own. null for anything else: a caller holding a slug
+// that starts with the prefix must refuse it, never fall through to another
+// provider.
+const CUSTOM_ID_END = CUSTOM_MODEL_PREFIX.length + 36;
+export function customSlug(slug: string): { id: string; model: string } | null {
+    if (!slug.startsWith(CUSTOM_MODEL_PREFIX) || slug[CUSTOM_ID_END] !== ":") return null;
+    const id = slug.slice(CUSTOM_MODEL_PREFIX.length, CUSTOM_ID_END);
+    const model = slug.slice(CUSTOM_ID_END + 1);
+    return UUID_RE.test(id) && model ? { id: id.toLowerCase(), model } : null;
+}
+export const customSlugOf = (id: string, model: string) => `${CUSTOM_MODEL_PREFIX}${id}:${model}`;
 
 // Secret variables (kind 'variable'): the node evaluates to an opaque
 // sentinel client-side; only executeIntegration swaps in the real value,
@@ -216,9 +239,11 @@ export const sessionEntry = (id: string, name: string): CatalogEntry => ({
 // the builtin 'saturn' row is settings-only: its tools belong to Saturn Agent
 // itself, not to an agent node's tools port, and it carries no server_url —
 // toServerEntry's faviconDomain would throw on it inside the designer's render.
+// A 'provider' row is settings-only too: its models reach the designer through
+// list_models, and falling through to toServerEntry would make it an MCP chip.
 export const buildUserCatalog = (rows: RegistryEntryRow[]): CatalogEntry[] =>
     rows
-        .filter((row) => row.kind !== "saturn")
+        .filter((row) => row.kind !== "saturn" && row.kind !== "provider")
         .map((row) =>
             row.kind === "skill"
                 ? toSkillEntry(row)

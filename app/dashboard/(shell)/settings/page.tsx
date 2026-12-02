@@ -11,6 +11,7 @@ import { call, ErrorNote, Loading, useAsync } from "@/lib/ipc";
 import { faviconDomain, type RegistryEntryRow } from "@/lib/registry";
 import BuiltinToolsCard from "./builtinToolsCard";
 import ConnectButton from "./connectButton";
+import CustomProviderModal from "./customProviderModal";
 import McpEntryModal from "./mcpEntryModal";
 import ProviderModal, { type ProviderStatus } from "./providerModal";
 import SecretForm from "./secretForm";
@@ -149,6 +150,7 @@ export default function Settings() {
     const saturn = registry.find((entry) => entry.kind === "saturn");
     const mcpServers = registry.filter((entry) => entry.kind === "mcp");
     const skills = registry.filter((entry) => entry.kind === "skill");
+    const customProviders = registry.filter((entry) => entry.kind === "provider");
 
     return (
         <div className={"flex flex-col gap-6"}>
@@ -200,6 +202,17 @@ export default function Settings() {
                                     reload={reload}
                                 />
                             ))}
+                            {/* the user's own, in the order they were added,
+                                then the tile that adds another: always last */}
+                            {customProviders.map((entry) => (
+                                <CustomProviderModal
+                                    key={entry.id}
+                                    entry={entry}
+                                    onSaved={reload}
+                                    onDelete={remove}
+                                />
+                            ))}
+                            <CustomProviderModal onSaved={reload} />
                         </div>
                     </section>
 

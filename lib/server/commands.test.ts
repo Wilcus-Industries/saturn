@@ -25,6 +25,8 @@ const MAIN_RS = [
     "provider_status", "list_registry", "save_mcp_server", "save_skill", "import_skill", "save_memory_store",
     "save_variable", "delete_registry_entry", "discover_mcp_tools", "list_memory_items", "count_memory_items",
     "delete_memory_item", "wipe_memory_store",
+    // the web app's custom model providers (docs/open-decisions.md §4.17)
+    "save_model_provider",
 ];
 
 // the web app's computers (docs/computers.md)

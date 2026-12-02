@@ -12,13 +12,29 @@
 // plan tiers and the platform key are all gone, so the key arrives as a
 // parameter (the caller reads it via secrets.ts) and nothing is metered.
 //
-// Every fetch here goes to OpenRouter's fixed origin, never to a user-supplied
-// URL, so none of them goes through assertPublicUrl.
+// By default every fetch here goes to OpenRouter's fixed origin, which is why
+// those skip assertPublicUrl. The one exception is a `Target` with `custom`
+// set: a provider the user added, whose URL is account input (`models.ts` is
+// the only caller that passes one). Such a call runs `guardBase` right before
+// its fetch, follows no redirect (a 30x is a failed call, so the key and the
+// conversation never travel to a second host), reads the response capped, and
+// leaves out the request keys only OpenRouter understands.
 
 import type { McpToolParam } from "@/lib/workflow";
 import type { ToolRef } from "@/lib/server/agent";
-import { netError } from "@/lib/server/http"; // never echoes the `Bearer` key
-import { OPENROUTER } from "@/lib/server/providers";
+import { netError, readCapped } from "@/lib/server/http"; // never echoes the `Bearer` key
+import { guardBase, OPENROUTER } from "@/lib/server/providers";
+
+/** Where a chat call goes. OpenRouter's row is the default everywhere. */
+export type Target = { chatUrl: string; name: string; timeoutMs: number; custom?: boolean };
+
+/** Read caps for a custom provider's responses: its host is account-chosen and
+ *  one process serves every user. Generous next to any real reply (an 8k-token
+ *  completion is well under 100 KiB). */
+const MAX_CUSTOM_BODY = 4_194_304;
+const MAX_CUSTOM_STREAM = 16_777_216;
+/** A provider's error text is echoed into the run log. */
+const MAX_ERROR_MESSAGE = 500;
 
 /** Output cap per reply. Bounds what one turn can spend on the user's own key,
  *  and keeps a runaway generation from blowing the transcript budget the agent
@@ -208,7 +224,7 @@ const asRecord = (x: unknown): Record<string, unknown> | null =>
  *  status keeps the provider's message verbatim. Exported for tests. */
 export function modelError(body: unknown, status: number, provider: string): string {
     const message = asRecord(asRecord(body)?.error)?.message;
-    const m = typeof message === "string" ? message : null;
+    const m = typeof message === "string" ? message.slice(0, MAX_ERROR_MESSAGE) : null;
     if (status === 401) {
         return `model call failed: ${provider} rejected your API key (401) — ${m ?? "check it in settings"}`;
     }
@@ -245,8 +261,14 @@ export type ChatResult = {
 /** One chat-completions turn, on the user's own key (`runner.modelKey`). Throws
  *  a user-renderable message for HTTP/decode failures and for a model calling a
  *  tool it wasn't given. */
-export async function chatComplete(apiKey: string, req: ChatRequest): Promise<ChatResult> {
+export async function chatComplete(apiKey: string, req: ChatRequest, target: Target = OPENROUTER): Promise<ChatResult> {
     const { defs, byWireName, wireNameOf } = buildToolDefs(req.tools);
+    // `modalities` and `reasoning` are OpenRouter's own keys; a strict
+    // OpenAI-compatible server rejects a body that carries them
+    // ponytail: max_tokens stays 8192 for every custom model; make it a
+    // per-provider field if one rejects it
+    const modalities = !target.custom && req.outputImage;
+    const reasoning = target.custom ? null : toReasoningParam(req.reasoning);
 
     const wire: (WireMessage | WireImageMessage)[] = [{ role: "system", content: req.system }];
     for (const m of req.messages) {
@@ -278,23 +300,35 @@ export async function chatComplete(apiKey: string, req: ChatRequest): Promise<Ch
         }
     }
 
-    const timeout = AbortSignal.timeout(OPENROUTER.timeoutMs);
+    if (target.custom) await guardBase(target.chatUrl);
+    const timeout = AbortSignal.timeout(target.timeoutMs);
     let res: Response;
     try {
-        res = await fetch(OPENROUTER.chatUrl, {
+        res = await fetch(target.chatUrl, {
             method: "POST",
             headers: headers(apiKey),
-            body: requestBody(req.model, wire, false, defs, req.outputImage, toReasoningParam(req.reasoning)),
+            body: requestBody(req.model, wire, false, defs, modalities, reasoning),
             redirect: "manual",
             signal: timeout,
         });
     } catch (e) {
-        throw new Error(transportError(e, timeout.aborted, OPENROUTER.timeoutMs));
+        throw new Error(transportError(e, timeout.aborted, target.timeoutMs));
     }
-    // a body that isn't JSON is simply absent
-    const body: unknown = await res.json().catch(() => null);
-    if (!res.ok) throw new Error(modelError(body, res.status, OPENROUTER.name));
+    const body = await readJson(res, target);
+    if (!res.ok) throw new Error(modelError(body, res.status, target.name));
     return parseCompletion(body, byWireName);
+}
+
+/** A response body as JSON; one that isn't JSON is simply absent (null). A
+ *  custom provider's is read capped, and an over-long one is absent too. */
+async function readJson(res: Response, target: Target): Promise<unknown> {
+    if (!target.custom) return res.json().catch(() => null);
+    try {
+        const { bytes, truncated } = await readCapped(res, MAX_CUSTOM_BODY);
+        return truncated ? null : JSON.parse(bytes.toString("utf8"));
+    } catch {
+        return null;
+    }
 }
 
 /** Exported for tests. */
@@ -405,8 +439,11 @@ export class SseDecoder {
         const delta = asRecord(Array.isArray(choices) ? asRecord(choices[0])?.delta : null);
         if (!delta) return;
 
-        if (typeof delta.reasoning === "string" && delta.reasoning) {
-            onDelta({ kind: "reasoning", text: delta.reasoning });
+        // `reasoning` is OpenRouter's name; other OpenAI-compatible servers
+        // stream the same thing as `reasoning_content`
+        const thought = delta.reasoning ?? delta.reasoning_content;
+        if (typeof thought === "string" && thought) {
+            onDelta({ kind: "reasoning", text: thought });
         }
         if (typeof delta.content === "string" && delta.content) {
             onDelta({ kind: "content", text: delta.content });
@@ -456,17 +493,21 @@ export async function streamChat(
     apiKey: string,
     req: StreamRequest,
     onDelta: (d: Delta) => void,
+    target: Target = OPENROUTER,
 ): Promise<StreamToolCall[]> {
     const wire: WireMessage[] = [{ role: "system", content: req.system }, ...req.messages];
     const deadline = AbortSignal.timeout(STREAM_DEADLINE_MS);
     const signal = req.signal ? AbortSignal.any([deadline, req.signal]) : deadline;
+    // OpenRouter's own key; see `chatComplete`
+    const reasoning = target.custom ? null : toReasoningParam(req.reasoning);
 
+    if (target.custom) await guardBase(target.chatUrl);
     let res: Response;
     try {
-        res = await fetch(OPENROUTER.chatUrl, {
+        res = await fetch(target.chatUrl, {
             method: "POST",
             headers: headers(apiKey),
-            body: requestBody(req.model, wire, true, req.tools, false, toReasoningParam(req.reasoning)),
+            body: requestBody(req.model, wire, true, req.tools, false, reasoning),
             redirect: "manual",
             signal,
         });
@@ -475,15 +516,25 @@ export async function streamChat(
         throw new Error(transportError(e, deadline.aborted, STREAM_DEADLINE_MS));
     }
     if (!res.ok || !res.body) {
-        const body: unknown = await res.json().catch(() => null);
-        throw new Error(modelError(body, res.status, OPENROUTER.name));
+        throw new Error(modelError(await readJson(res, target), res.status, target.name));
     }
 
     const decoder = new SseDecoder();
     const reader = res.body.getReader();
+    let received = 0;
     try {
-        for (let r = await reader.read(); !r.done; r = await reader.read()) decoder.push(r.value, onDelta);
+        for (let r = await reader.read(); !r.done; r = await reader.read()) {
+            received += r.value.byteLength;
+            // bounds the decoder's line buffer and the accumulated tool
+            // arguments as well: neither can outgrow the bytes read
+            if (target.custom && received > MAX_CUSTOM_STREAM) {
+                await reader.cancel().catch(() => {});
+                throw new Error("model call failed: the reply is too large");
+            }
+            decoder.push(r.value, onDelta);
+        }
     } catch (e) {
+        if (e instanceof Error && e.message.startsWith("model call failed: ")) throw e;
         if (req.signal?.aborted) return [];
         throw new Error(transportError(e, deadline.aborted, STREAM_DEADLINE_MS));
     }

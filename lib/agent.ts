@@ -22,6 +22,13 @@ export const DEFAULT_MODEL = "anthropic/claude-sonnet-4.5";
 // because the designer and the composer read it to pick a logo and a label.
 export const ANTHROPIC_MODEL_PREFIX = "anthropic:";
 
+// a model on a provider the user added themselves:
+// `custom:<registry entry uuid>:<model id>`. The uuid names the `provider` row
+// that holds the base URL and the spec; the rest goes on that provider's wire
+// as typed. Parsed by `customSlug` (lib/registry.ts), never by splitting on
+// colons: a model id may carry its own (`llama3:8b`).
+export const CUSTOM_MODEL_PREFIX = "custom:";
+
 // sentinel toolName of the MCP server grant chip (node type "mcp:<uuid>:*"
 // — the only mcp node type the catalog emits). It resolves like any tool
 // ref but expands server-side to the server's every enabled + callable tool

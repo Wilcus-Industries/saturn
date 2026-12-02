@@ -407,6 +407,15 @@ The modal body is `SecretForm`, posting to that provider's own command
 (`set_openrouter_key` / `set_anthropic_key`, looked up in `KEY_FORMS` by provider
 id); an id with no entry gets its tile and heading but no form.
 
+After the built-in tiles come the user's own providers (registry rows of kind
+`provider`, in creation order), then a dashed **+** tile labelled "Custom",
+always last. All of them are `customProviderModal.tsx`, on `ModalShell`: name,
+API (OpenAI-compatible or Anthropic-compatible, create only), base URL and a
+write-only key, saved by `save_model_provider`; editing shows a delete too. A
+custom tile shows the site's favicon (`entry.provider.icon`, a `data:` URL the
+server fetched — the CSP would block the site's own) or the `Wrench` glyph, with
+the user's name underneath, greyed when no key is stored.
+
 `providerModal.tsx` uses a native `<dialog>`, **not** `modalShell.tsx`.
 ModalShell wraps its children in its own `<form>`, and `SecretForm`
 (`settings/secretForm.tsx`) is a `<form>` — nesting is invalid HTML, and

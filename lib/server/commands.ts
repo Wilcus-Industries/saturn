@@ -27,6 +27,7 @@
 // is no host app to launch), and everything in main.rs's `main()` (the tray,
 // single-instance, window lifetime). The four background loops it started are
 // `background.ts`'s, started from instrumentation.ts.
+import { CUSTOM_MODEL_PREFIX } from "@/lib/agent";
 import { UUID_RE } from "@/lib/registry";
 import { emit } from "@/lib/server/bus";
 import { subscriptionsChanged } from "@/lib/server/events";
@@ -36,7 +37,8 @@ import { discoverTools, McpAuthRequired } from "@/lib/server/mcp";
 import { countMemoryItems, deleteMemoryItem, listMemoryItems, wipeMemoryStore } from "@/lib/server/memory";
 import { listModels as anthropicModels } from "@/lib/server/anthropic";
 import { listModels, type Model } from "@/lib/server/openrouter";
-import { ANTHROPIC, type Provider, PROVIDERS } from "@/lib/server/providers";
+import { listCustomModels } from "@/lib/server/models";
+import { ANTHROPIC, customProvider, type Provider, PROVIDERS } from "@/lib/server/providers";
 import {
     computerRow,
     deleteEntry,
@@ -50,6 +52,7 @@ import {
     saveComputer,
     saveEntry,
     saveMcpServer,
+    saveProvider,
     saveVariable,
     setMcpTools,
     setSaturnTools,
@@ -183,6 +186,22 @@ type ProviderStatus = { id: string; name: string; enabled: boolean };
  *  needs none; Anthropic's is authenticated (and cached per key there). */
 function providerModels(p: Provider, key: string): Promise<Model[]> {
     return p.id === ANTHROPIC.id ? anthropicModels(key) : listModels();
+}
+
+/** One picker section per provider the user added and gave a key, in creation
+ *  order. `provider` is `custom:<entry id>`, which is also the prefix of every
+ *  model id in it. A list that cannot be fetched is [], where the pickers let
+ *  the user type the model id. */
+async function customModels(userId: string): Promise<ProviderModels[]> {
+    const rows = (await getUserRegistry(userId)).filter((e) => e.kind === "provider" && e.has_token && e.provider);
+    return Promise.all(
+        rows.map(async (e) => {
+            const key = await get(userId, Secret.ProviderKey(e.id));
+            const p = customProvider(e.name, e.server_url, e.provider!.spec);
+            const models = key === null ? [] : await listCustomModels(e.id, p, key).catch((): Model[] => []);
+            return { provider: CUSTOM_MODEL_PREFIX + e.id, label: e.name, models };
+        }),
+    );
 }
 
 // --- the command map ---------------------------------------------------------------
@@ -388,7 +407,11 @@ export const commands: Record<string, (userId: string, args: Args) => Promise<un
             const key = keys[i];
             return key === null ? [] : [{ p, models: providerModels(p, key).catch((): Model[] => []) }];
         });
-        return Promise.all(groups.map(async ({ p, models }) => ({ provider: p.id, label: p.name, models: await models })));
+        const [builtin, custom] = await Promise.all([
+            Promise.all(groups.map(async ({ p, models }) => ({ provider: p.id, label: p.name, models: await models }))),
+            customModels(u),
+        ]);
+        return [...builtin, ...custom];
     },
 
     /** The Settings provider grid: one tile per provider, in PROVIDERS order,
@@ -409,6 +432,20 @@ export const commands: Record<string, (userId: string, args: Args) => Promise<un
             str(a, "authToken"),
             bool(a, "clearToken"),
             str(a, "tools"),
+        ),
+
+    /** A model provider the user defines: a base URL, which of the two APIs it
+     *  speaks, and a write-only key (blank keeps, `clearKey` removes). Deleted
+     *  through `delete_registry_entry`, like every registry row. */
+    save_model_provider: async (u, a) =>
+        saveProvider(
+            u,
+            optStr(a, "id"),
+            str(a, "name"),
+            str(a, "baseUrl"),
+            str(a, "spec"),
+            str(a, "apiKey"),
+            bool(a, "clearKey"),
         ),
 
     save_skill: async (u, a) =>

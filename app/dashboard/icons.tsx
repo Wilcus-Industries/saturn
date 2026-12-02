@@ -106,6 +106,12 @@ export const CodeBranch = icon(
 // side in the chat sidebar's header as one set
 export const Plus = icon("0 0 512 512", "M232 72h48v160h160v48H280v160h-48V280H72v-48h160z");
 
+// a model provider the user added whose site serves no favicon
+export const Wrench = icon(
+    "0 0 512 512",
+    "M352 320c88.4 0 160-71.6 160-160c0-15.3-2.2-30.1-6.2-44.2c-3.1-10.800-16.400-13.200-24.300-5.300l-76.800 76.800c-3 3-7.100 4.700-11.300 4.700L336 192c-8.800 0-16-7.200-16-16l0-57.400c0-4.200 1.700-8.300 4.700-11.300l76.800-76.800c7.900-7.900 5.400-21.200-5.300-24.300C382.100 2.200 367.300 0 352 0C263.600 0 192 71.600 192 160c0 19.100 3.400 37.500 9.500 54.500L19.900 396.100C7.200 408.800 0 426.100 0 444.100C0 481.600 30.400 512 67.900 512c18 0 35.300-7.200 48-19.900L297.500 310.500c17 6.200 35.400 9.500 54.500 9.500zM80 408a24 24 0 1 1 0 48 24 24 0 1 1 0-48z",
+);
+
 // a window with its left pane shaded — the chat sidebar's collapse toggle.
 // Drawn here like CodeBranch: the outer frame winds clockwise, the hole inside
 // it counter-clockwise (nonzero fill cuts it out), the pane clockwise again.

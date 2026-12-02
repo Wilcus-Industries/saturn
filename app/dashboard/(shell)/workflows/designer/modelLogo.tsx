@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { RobotLine } from "@/app/dashboard/icons";
 import { ANTHROPIC_MODEL_PREFIX } from "@/lib/agent";
+import { customSlug } from "@/lib/registry";
 
 // OpenRouter model ids are "<author>/<slug>" — map known authors to an apex
 // domain for the same Google s2 favicon lookup mcpLogo.tsx uses. s2 serves a
@@ -36,19 +37,22 @@ const AUTHOR_DOMAINS: Record<string, string> = {
 // prefix itself names the company. Resolved here rather than by a provider prop
 // so every caller (toolbox chip, canvas circle, composer, spawn ghost) gets it
 // and the memoized Node stays slug-only.
+// A custom provider's slug ("custom:<uuid>:<model>") names no company; its
+// model id may ("openai/gpt-4o" behind a proxy), so that part is looked up.
 export const modelAuthorDomain = (slug: string): string | null =>
     slug.startsWith(ANTHROPIC_MODEL_PREFIX)
         ? AUTHOR_DOMAINS.anthropic
-        : (AUTHOR_DOMAINS[slug.split("/")[0]] ?? null);
+        : (AUTHOR_DOMAINS[(customSlug(slug)?.model ?? slug).split("/")[0]] ?? null);
 
 // the slug minus whatever names its maker, for a narrow label where the logo
 // already says it: "openai/gpt-4o" → "gpt-4o", "anthropic:claude-opus-5-5" →
 // "claude-opus-5-5". The prefix is stripped exactly once, like the server does;
-// a slug with neither keeps its full text.
+// a slug with neither keeps its full text. A custom provider's slug shows its
+// model id whole: the uuid in front of it means nothing to a reader.
 export const modelShortName = (slug: string): string =>
     slug.startsWith(ANTHROPIC_MODEL_PREFIX)
         ? slug.slice(ANTHROPIC_MODEL_PREFIX.length)
-        : slug.slice(slug.indexOf("/") + 1);
+        : (customSlug(slug)?.model ?? slug.slice(slug.indexOf("/") + 1));
 
 // literal classes for Tailwind
 const PX = { 16: "h-4 w-4", 32: "h-8 w-8", 48: "h-12 w-12", 54: "h-[54px] w-[54px]" } as const;

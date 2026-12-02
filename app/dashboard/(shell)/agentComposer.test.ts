@@ -38,6 +38,15 @@ describe("effectiveModel", () => {
         // a provider that is not connected at all still falls back
         expect(effectiveModel([group("anthropic", ["anthropic:claude-sonnet-5"])], "x/y")).toBe("anthropic:claude-sonnet-5");
     });
+
+    it("keeps a typed model id on a custom provider that listed nothing", () => {
+        const id = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+        const typed = `custom:${id}:llama3:8b`;
+        const models = [group("openrouter", ["anthropic/claude-sonnet-4.5"]), group(`custom:${id}`, [])];
+        expect(effectiveModel(models, typed)).toBe(typed);
+        // the provider was deleted since: fall back to something that can run
+        expect(effectiveModel([models[0]], typed)).toBe("anthropic/claude-sonnet-4.5");
+    });
 });
 
 describe("showFallback", () => {

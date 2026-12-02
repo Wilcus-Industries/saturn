@@ -19,7 +19,7 @@ import { unescape } from "node:querystring";
 import { errMsg } from "@/lib/server/util";
 
 const HTTP_METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE"];
-const MAX_URL = 2048;
+export const MAX_URL = 2048;
 const MAX_HEADERS = 20;
 const MAX_HEADER_VALUE = 2048;
 const MAX_REQUEST_BODY = 65_536;
@@ -194,6 +194,36 @@ export async function readCapped(res: Response, max: number): Promise<{ bytes: B
     }
     const all = Buffer.concat(chunks);
     return { bytes: all.subarray(0, max), truncated: all.length > max };
+}
+
+/**
+ * A GET of a URL an account chose, carrying no credential of any kind, so a
+ * redirect has nothing to leak. Both URL checks run on every hop; `timeoutMs`
+ * bounds every hop and the caller's body read together. Read the body through
+ * `readCapped`.
+ */
+export async function guardedGet(startUrl: string, timeoutMs: number): Promise<Response> {
+    const signal = AbortSignal.timeout(timeoutMs);
+    let current = startUrl;
+    for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
+        const url = parseRequestUrl(current);
+        await assertPublicUrl(url);
+        let res: Response;
+        try {
+            res = await fetch(url, { headers: { accept: "*/*", "user-agent": "saturn/1.0" }, redirect: "manual", signal });
+        } catch (e) {
+            throw new Error(netError(e));
+        }
+        const location = REDIRECT_STATUS.includes(res.status) ? res.headers.get("location") : null;
+        if (location === null) return res;
+        await res.body?.cancel().catch(() => {});
+        try {
+            current = new URL(location, url).toString();
+        } catch {
+            throw new Error("invalid redirect location");
+        }
+    }
+    throw new Error("too many redirects");
 }
 
 // --- headers ---------------------------------------------------------------

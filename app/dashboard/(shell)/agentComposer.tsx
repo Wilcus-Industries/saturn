@@ -1,7 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { ANTHROPIC_MODEL_PREFIX, DEFAULT_MODEL } from "@/lib/agent";
+import { ANTHROPIC_MODEL_PREFIX, CUSTOM_MODEL_PREFIX, DEFAULT_MODEL } from "@/lib/agent";
+import { customSlug } from "@/lib/registry";
 import { ArrowUp, ChevronDown, Stop } from "@/app/dashboard/icons";
 import ModelLogo from "@/app/dashboard/(shell)/workflows/designer/modelLogo";
 import { getDraft, getSessionId, setDraft, subscribe } from "./agentChatStore";
@@ -52,13 +53,20 @@ const remember = (name: string, value: string) => {
 // (the logo already says who made it); list rows keep the full name. Only for
 // display names: a raw slug goes through slugLabel instead, because an
 // Anthropic slug's own colon ("anthropic:claude-…") would read as an author.
-const shortName = (name: string) => name.replace(/^[^:]+:\s*/, "");
+// Colon AND space: a bare colon belongs to an id (a custom provider's
+// "llama3:8b" is listed under its own id).
+const shortName = (name: string) => name.replace(/^[^:]+:\s+/, "");
 
 // a slug shown as-is when no listed model matches it: the Anthropic prefix
-// comes off exactly once (the logo says who made it); any other slug is
-// shown whole, as before
+// comes off exactly once (the logo says who made it), a custom provider's slug
+// shows its model id; any other slug is shown whole, as before
 const slugLabel = (slug: string) =>
-    slug.startsWith(ANTHROPIC_MODEL_PREFIX) ? slug.slice(ANTHROPIC_MODEL_PREFIX.length) : slug;
+    slug.startsWith(ANTHROPIC_MODEL_PREFIX)
+        ? slug.slice(ANTHROPIC_MODEL_PREFIX.length)
+        : (customSlug(slug)?.model ?? slug);
+
+// a custom provider's section id as list_models sends it: `custom:<entry uuid>`
+const isCustom = (provider: string) => provider.startsWith(CUSTOM_MODEL_PREFIX);
 
 // what the chat actually runs on. The pick starts as DEFAULT_MODEL (an
 // OpenRouter slug) or whatever localStorage remembered, and neither may be
@@ -76,7 +84,12 @@ const slugLabel = (slug: string) =>
 export const effectiveModel = (models: ProviderModels[], picked: string): string => {
     const rows = models.flatMap((p) => p.models);
     if (rows.length === 0 || rows.some((m) => m.id === picked)) return picked;
-    const own = picked.startsWith(ANTHROPIC_MODEL_PREFIX) ? "anthropic" : "openrouter";
+    const custom = customSlug(picked);
+    const own = custom
+        ? CUSTOM_MODEL_PREFIX + custom.id
+        : picked.startsWith(ANTHROPIC_MODEL_PREFIX)
+          ? "anthropic"
+          : "openrouter";
     if (models.some((p) => p.provider === own && p.models.length === 0)) return picked;
     return (rows.find((m) => m.id.includes("sonnet")) ?? rows[0]).id;
 };
@@ -167,10 +180,14 @@ export default function AgentComposer({
     );
 
     // search and the MAX_LISTED cut both run PER PROVIDER. A group that matches
-    // nothing is dropped, so no bare heading ever renders.
+    // nothing is dropped, so no bare heading ever renders. The exception is a
+    // custom provider that listed no models at all (`typed`): its heading
+    // stays, over a row that runs whatever id is in the search box.
     const listed = useMemo(() => {
         const needle = q.trim().toLowerCase();
         const hits = all.map((p) => ({
+            provider: p.provider,
+            typed: isCustom(p.provider) && p.models.length === 0,
             label: p.label,
             rows: needle
                 ? p.models.filter(
@@ -182,8 +199,8 @@ export default function AgentComposer({
         }));
         return {
             groups: hits
-                .map((g) => ({ label: g.label, rows: g.rows.slice(0, MAX_LISTED) }))
-                .filter((g) => g.rows.length > 0),
+                .map((g) => ({ ...g, rows: g.rows.slice(0, MAX_LISTED) }))
+                .filter((g) => g.rows.length > 0 || g.typed),
             more: hits.reduce((n, g) => n + Math.max(0, g.rows.length - MAX_LISTED), 0),
         };
     }, [all, q]);
@@ -376,7 +393,7 @@ export default function AgentComposer({
                                         of the option flow (aria-hidden — the group's
                                         aria-label is what a reader announces) */}
                                     {listed.groups.map((g) => (
-                                        <div key={g.label} role={"group"} aria-label={g.label}>
+                                        <div key={g.provider} role={"group"} aria-label={g.label}>
                                             <h2
                                                 aria-hidden
                                                 className={
@@ -411,6 +428,29 @@ export default function AgentComposer({
                                                     </span>
                                                 </button>
                                             ))}
+                                            {/* no list to pick from: the search
+                                                box doubles as the id field. The
+                                                charset is the server's MODEL_ID */}
+                                            {g.typed &&
+                                                (/^[\w.:/-]+$/.test(q.trim()) ? (
+                                                    <button
+                                                        type={"button"}
+                                                        role={"option"}
+                                                        aria-selected={false}
+                                                        onClick={() => pick(`${g.provider}:${q.trim()}`)}
+                                                        className={
+                                                            "w-full cursor-pointer truncate rounded-lg px-2 py-1.5 " +
+                                                            "text-left font-mono text-xs transition-colors " +
+                                                            "hover:bg-foreground/10"
+                                                        }
+                                                    >
+                                                        Use “{q.trim()}”
+                                                    </button>
+                                                ) : (
+                                                    <p className={"px-2 py-1.5 font-mono text-xs text-gray-400"}>
+                                                        Couldn’t load models — type a model id above
+                                                    </p>
+                                                ))}
                                         </div>
                                     ))}
                                     {listed.groups.length === 0 && (

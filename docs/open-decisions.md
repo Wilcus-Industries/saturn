@@ -1253,9 +1253,11 @@ http-request node and for every MCP and OAuth hop — including the endpoints a
 server's metadata hands back, the half of §1.3's "narrow version" that mattered.
 `mcp.sendGuarded` is still the one fetch site in `mcp.ts`.
 
-It is not applied where nothing user-chosen picks the destination: the model
-providers (fixed `const` URLs), the Discord/Telegram senders (fixed hosts,
-charset-checked paths), the GitHub poller and the transports.
+It is not applied where nothing user-chosen picks the destination: the two
+built-in model providers (fixed `const` URLs), the Discord/Telegram senders
+(fixed hosts, charset-checked paths), the GitHub poller and the transports. A
+custom model provider's base URL is user-chosen, and every request to one is
+guarded (§4.17).
 
 Residual, accepted: **DNS rebinding.** `fetch` resolves the name again, so a host
 that answers public to the check and private a moment later gets through. The fix
@@ -1387,7 +1389,8 @@ inside the computer loop, sent to the daemon, never as a Saturn tool.
 pickers, and agent nodes, the `saturn-agent` node (removed 2026-12-02, §4.14) and the Saturn Agent chat
 (title and compaction included) run on them. It is a hosted API on a fixed URL,
 like OpenRouter. It is not a local model provider, and §4.12 is unchanged: no
-loopback server and no origin an account can set.
+loopback server and no origin an account can set. (**Amended 2026-12-02,
+§4.17:** an account can now set a provider origin, public addresses only.)
 
 **A slug prefix, not a stored provider id.** `anthropic:<model id>` is an
 Anthropic model; every other slug is OpenRouter's, sent exactly as stored, and
@@ -1625,3 +1628,71 @@ Risks carried:
   a `100.x` dial through the proxy stays inside that user's netstack. The
   development Mac has no `tailscale` or `tailscaled`, so no end-to-end run has
   happened yet.
+
+### 4.17 Custom model providers (2026-12-02)
+
+**Decided 2026-12-02.** A user can add model providers of their own in Settings:
+a name, a base URL, an API key, and which of two wire formats the server speaks
+(OpenAI chat completions or the Anthropic Messages API, picked at creation and
+fixed after). This **amends §4.13's "no origin an account can set"** and the
+sentence in §4.7 that model calls skip the guard. It does not amend §4.12: there
+is still no local model provider, because the base URL must be public.
+
+**What holds it up.**
+
+- **Public URLs only.** Every request to a custom base URL passes
+  `providers.guardBase` (`parseRequestUrl` + `assertPublicUrl`) right before its
+  fetch: chat calls, streamed calls and the model list, for both specs. Inside
+  the Anthropic SDK the guard runs in the fetch wrapper, on every request the
+  SDK makes. Ollama, LM Studio and anything on a LAN stay refused, as §4.12
+  wants.
+- **No redirect is followed.** Model calls already used `redirect: "manual"` and
+  treat a 30x as a failed call. That is what keeps the key and the conversation
+  from being walked to a second host, so "guarded on every hop" is one hop. The
+  SDK's `maxRetries: 0` and `redirect: "manual"` are load-bearing for the same
+  reason. Only the favicon fetch follows redirects (`http.guardedGet`, guarded
+  per hop), and it carries no credential.
+- **The key goes to its own host only.** `runner.modelKey` decides on the
+  `custom:` prefix alone and throws on a slug it cannot resolve; it never hands
+  one to `resolveModel`, whose catch-all is OpenRouter on the OpenRouter key.
+  `models.ts` always passes a target for a custom provider, and the Anthropic
+  capability lookup (which asks api.anthropic.com) is skipped. Moving a
+  provider's base URL to another origin requires typing the key again.
+- **Reads are capped.** The host is account-chosen and one process serves every
+  user: 4 MiB for a completion, 16 MiB for a stream, 1 MiB for a model list,
+  32 KiB for a favicon, 500 chars of an echoed error message.
+- **An allowlist of headers for the Anthropic spec.** The SDK would also send
+  its `X-Stainless-*` headers and the operator's `ANTHROPIC_CUSTOM_HEADERS`; a
+  custom host gets neither. It does get the key as `x-api-key` as well as
+  `authorization`, which the built-in path never sends.
+
+**Storage.** A registry row of kind `provider` (no schema change, as §4.16):
+`config.serverUrl` is the base URL, `config.spec` the wire format, `config.icon`
+the favicon. The key is the per-entry secret `provider-key:<uuid>`, swept by
+`deleteEntrySecrets`. At most 10 per user. `buildUserCatalog` drops the kind, so
+it never becomes a designer chip.
+
+**The slug.** `custom:<entry uuid>:<model id>`, parsed by fixed offsets
+(`lib/registry.ts` `customSlug`) because a model id may hold colons. Still no
+stored provider id, so graphs and fixtures are unchanged. Deleting a provider
+leaves its slugs in graphs; they fail at run time with the ordinary "no connected
+provider" message.
+
+**The logo.** The page CSP allows `img-src` from this origin, `data:` and
+Google's favicon hosts only, so the browser cannot load a provider's own icon.
+The server fetches `/favicon.ico` at save time (the API host, then the apex
+domain) and stores it as a `data:` URL: raster types only, the MIME written back
+as a literal. No icon means the wrench.
+
+**Known limits.**
+
+- **DNS rebinding** is the residual §4.7 already accepts, and it matters more
+  here: a model call is long and carries a key. The fix is the same pinned
+  dispatcher (`ponytail:` on `assertPublicUrl`).
+- `max_tokens` is fixed (8192 on the OpenAI spec, 16000 on the Anthropic one)
+  and no reasoning parameter is sent, since a custom server reports no
+  capabilities.
+- The model list is fetched on every `list_models`, uncached, with a 5 s
+  deadline. When it fails the pickers take a typed model id.
+- Only `/favicon.ico` is tried; a site that names its icon in
+  `<link rel="icon">` gets the wrench.

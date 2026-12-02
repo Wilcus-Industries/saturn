@@ -22,10 +22,10 @@
 // it accepts only the grammar that builder emits. A package would silently
 // disagree on exactly that rule. Schedules are evaluated in UTC.
 
-import { ALL_TOOLS, MAX_GRANTED_SKILLS, MAX_GRANTED_TOOLS, USE_COMPUTER } from "@/lib/agent";
+import { ALL_TOOLS, CUSTOM_MODEL_PREFIX, MAX_GRANTED_SKILLS, MAX_GRANTED_TOOLS, USE_COMPUTER } from "@/lib/agent";
 import { cronMatches } from "@/lib/cron";
 import type { ConsoleLine } from "@/lib/ipc";
-import { canCallTool, type ComputerConfig, UUID_RE } from "@/lib/registry";
+import { canCallTool, type ComputerConfig, customSlug, UUID_RE } from "@/lib/registry";
 import { describeImage, type Request, type Turn } from "@/lib/server/agent";
 import { emit as busEmit } from "@/lib/server/bus";
 // renamed so react-hooks/rules-of-hooks does not read it as a React hook
@@ -38,11 +38,12 @@ import { callTool, McpAuthRequired } from "@/lib/server/mcp";
 import { executeMemoryTool, memoryToolSpecs } from "@/lib/server/memory";
 import { chatComplete, type ModelCred } from "@/lib/server/models";
 import type { ToolSpec } from "@/lib/server/openrouter";
-import { ANTHROPIC, type Provider, resolveModel, validModelId } from "@/lib/server/providers";
+import { ANTHROPIC, customProvider, type Provider, resolveModel, validModelId } from "@/lib/server/providers";
 import {
     buildUserCatalog,
     type Entry,
     freshMcpToken,
+    getProvider,
     getUserRegistry,
     mcpSecrets,
     variableLookup,
@@ -92,11 +93,26 @@ export const providerSecret = (p: Provider): Secret =>
  * (`providers.resolveModel`), the model id that goes on its wire, and the
  * user's own key for that provider. BYOK — no platform key, no credits ledger,
  * no fallback to the other provider — so a missing key is a user-facing error
- * here, at the point of use. This is the only read of a model key for a model
+ * here, at the point of use. A `custom:` slug names a provider row the user
+ * added: its key is that row's own (`Secret.ProviderKey`) and goes to that
+ * row's base URL only. This is the only read of a model key for a model
  * call; `list_models` reads the Anthropic key once to fetch that key's own
  * catalogue. Memory search is a local full-text index and needs none.
  */
 export async function modelKey(userId: string, slug: string): Promise<ModelCred> {
+    // A provider the user added. Decided on the prefix alone and never handed
+    // to `resolveModel`, whose catch-all would send a slug that fails to parse
+    // to OpenRouter on the OpenRouter key. The row is read with `user_id`, so
+    // another user's provider id reads like a deleted one.
+    if (slug.startsWith(CUSTOM_MODEL_PREFIX)) {
+        const custom = customSlug(slug);
+        const row = custom && (await getProvider(userId, custom.id));
+        const customKey = row && (await get(userId, Secret.ProviderKey(custom.id)));
+        if (!custom || !row || !customKey) {
+            throw new Error("no connected provider for this model: connect one in settings");
+        }
+        return { provider: customProvider(row.name, row.baseUrl, row.spec), model: custom.model, key: customKey };
+    }
     const { provider, model } = resolveModel(slug);
     const key = await get(userId, providerSecret(provider));
     if (key === null) throw new Error("no connected provider for this model: connect one in settings");
